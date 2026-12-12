@@ -894,3 +894,10 @@ $(B)/t_android_pkp_ui43: t_android_pkp_ui43.c ../android/pkp_ui43.c ../android/p
 
 $(B)/t_err_code: t_err_code.c ../err_code.h | $(B)
 	$(CLANG) -O1 -Wall -Werror -o $@ $<
+
+.PHONY: threadname
+threadname: $(B)/t_android_thread_name
+	$(B)/t_android_thread_name
+run: threadname
+$(B)/t_android_thread_name: t_android_thread_name.c ../plat/plat_thread_name.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_thread_name.c -lpthread

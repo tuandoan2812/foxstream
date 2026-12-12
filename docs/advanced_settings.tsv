@@ -5,6 +5,7 @@ DMSH_VK_ABSENT_FILE	developer	Diagnostics			text			both
 DMSH_VK_BATCH	developer	Packing			text			both							
 DMSH_VK_DELTA_FROM	developer	Diagnostics			text			both							
 DMSH_VK_KEEP	developer	Packing			text			both							
+DMSH_VK_LAYER_BUILD	internal	Packing			text			both						set by the on-device shader layer build	
 DMSH_VK_LOOSE	developer	Diagnostics			text			both							
 DMSH_VK_PROCS	developer	Packing			text			both							
 DMSH_VK_PROGRESS	developer	Diagnostics			text			both							
@@ -20,6 +21,7 @@ DM_ALIAS_WINDOWS	developer	Diagnostics			text			both
 DM_ALLOW_OTHER_METAL	internal	Game			text			both						Mac or iOS only	
 DM_AMIIBO	developer	Diagnostics			text			both							
 DM_AOC_DIR	internal	Diagnostics			text			both						Mac or iOS only	
+DM_AOC_OVERLAY_<n>	internal	Diagnostics			text			both						numbered family	
 DM_AOC_OWNED	developer	Game			text			both							
 DM_APP_POOL_MB	developer	Diagnostics			text			both							
 DM_APP_VERSION	developer	Game			text			both							
@@ -597,6 +599,7 @@ DM_VK_CLASSIC_RP	advanced	Performance	Classic render passes		toggle			game		Game
 DM_VK_COALESCE_PCT	developer	Graphics			text			both							
 DM_VK_CRUMBS	developer	Diagnostics			text			both							
 DM_VK_CS_ASYNC	developer	Graphics			text			both							
+DM_VK_CS_CACHE_MAX	developer	Memory			text			both							
 DM_VK_CS_SHARED_OVER	developer	Diagnostics			text			both							
 DM_VK_CS_WAIT_MS	developer	Graphics			text			both							
 DM_VK_DEPTH_BOUNDS	developer	Graphics			text			both							
@@ -655,9 +658,11 @@ DM_VK_FSR3_SHARP	developer	Graphics			text			both
 DM_VK_FSR3_WAVE	developer	Diagnostics			text		1 (quad shuffles) with Turnip, 0 with other drivers	both							
 DM_VK_FSR_SHARP	developer	Graphics			text			both							
 DM_VK_GATE_EVENT	developer	Graphics			text			both							
+DM_VK_GFX_CACHE_MAX	developer	Memory			text			both							
 DM_VK_GIVEBACK_ASYNC	developer	Graphics			text			both							
 DM_VK_GMEM_REACH	developer	Diagnostics			text			both							
 DM_VK_GPL	developer	Graphics			text			both							
+DM_VK_GPL_CACHE_MAX	developer	Memory			text			both							
 DM_VK_GPL_GIVEUP	developer	Graphics			text			both							
 DM_VK_GPL_PROBE	developer	Diagnostics			text			both							
 DM_VK_GPUPROF	developer	Diagnostics			text			both							
@@ -832,6 +837,7 @@ DM_VK_PRUNE_BATCH	developer	Graphics			text			both
 DM_VK_PRUNE_BATCH_CHECK	developer	Graphics			text			both							
 DM_VK_PRUNE_MS	developer	Graphics			text			both							
 DM_VK_PSO_ASYNC	advanced	Performance	Background pipelines		toggle			game		Game settings > Background pipelines					
+DM_VK_PSO_DROP	developer	Diagnostics			text			both							
 DM_VK_PSO_FAIR_MS	developer	Performance			text			both							
 DM_VK_PSO_ISA	developer	Diagnostics			text			both							
 DM_VK_PSO_ORDER	developer	Performance			text			both							
@@ -840,7 +846,7 @@ DM_VK_PSO_STATS	developer	Diagnostics			text			both
 DM_VK_PSO_WAIT_FRAME_MS	developer	Performance			text			both							
 DM_VK_PSO_WAIT_MS	developer	Performance			text			both							
 DM_VK_PUSH_DEDUP	developer	Graphics			text			both							
-DM_VK_PUSH_DELTA	developer	Diagnostics			text			both							
+DM_VK_PUSH_DELTA	developer	Diagnostics			text		On for Turnip and Qualcomm, off otherwise.	both							
 DM_VK_QS_TRACE	developer	Diagnostics			text			both							
 DM_VK_QS_TRACE_DUMP	developer	Diagnostics			text			both							
 DM_VK_QUAD_IND	developer	Graphics			text			both							
@@ -956,6 +962,7 @@ DM_VK_ZLOG	developer	Diagnostics			text			both
 DM_VK_ZLOG_LINES	developer	Diagnostics			text			both							
 DM_VK_ZLOG_MIN	developer	Diagnostics			text			both							
 DM_VK_ZSHARE	developer	Graphics			text			both							
+DM_VK_ZSHARE_LINEAR	developer	Graphics			text			both							
 DM_VK_ZSHARE_MAX_MB	developer	Graphics			text		No limit with Turnip, 32 MiB with other drivers	both							
 DM_VK_ZSHARE_MB	developer	Graphics			text			both							
 DM_VK_ZS_SPLIT	developer	Graphics			text			both							
