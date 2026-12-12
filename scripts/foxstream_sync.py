@@ -1,19 +1,26 @@
 #!/usr/bin/env python3
-"""FoxStream self-driving, self-healing automation helper (Zero-AI needed):
-- --rebrand: Apply FoxStream package ID, app name, APK filename, and GitHub updater repo.
-- --reconcile-tdnative <git_ref>: Ensure any game officially supported on Android in TDnative matches TDnative cleanly.
-- --harvest-peanuts <git_ref>: Auto-import & self-heal Android-ready Switch 1/2 profiles (with shader_map.tsv) from peanuts_custom/dev.
+"""FoxStream All-In-One v3 self-driving, self-healing automation helper (Zero-AI needed):
+- --rebrand [--theme <name>]: Apply FoxStream package ID, app name, APK filename, Updater repo,
+  #1 Adreno-Tools-Drivers entry in DriverFetch.java, FoxStream Kitsune Fox vector mascots & palettes,
+  and optional drop-in PNG icon (foxstream_brand/custom_icon.png).
+- --reconcile-tdnative: Ensure any game officially supported on Android in TDnative matches TDnative cleanly.
+- --harvest-peanuts <git_ref>: Auto-import & self-heal Android-ready Switch 1/2 profiles from peanuts_custom/dev.
 - --harvest-nxnative <git_ref>: Auto-import & self-heal Switch 2 (0400*) profiles from nxnative_custom/main.
-- --enable-from <git_ref>: Auto-create readiness.tsv (status bring-up) for newly ported game profiles touched since <git_ref>.
-- --sync-games: Keep android/app/gradle.properties nxGames in exact sync with dm/games/*/readiness.tsv (040074A01BF12000 first).
+- --harvest-advanced: Safely cherry-pick/apply curated non-conflicting GPU, scheduler, LDN & NUP patches
+  from peanuts_custom & nxnative_custom (plus foxstream_brand/extra_commits.txt), auto-skipping any conflict or test failure.
+- --enable-from <git_ref>: Auto-create readiness.tsv (status bring-up) for newly ported game profiles.
+- --sync-games: Keep android/app/gradle.properties nxGames in exact sync with dm/games/*/readiness.tsv.
 - --sync-chain: Rebuild portable dmsh_xlate DLLs on Linux when C# sources change, update dmsh_chain.lock, and refresh C headers.
 - --self-test: Run repository test suites and automatically quarantine/rollback any harvested profile that fails a test.
-- --print-games <scope>: Print comma-separated Title IDs for Gradle -PnxGames (auto-including valid 0400* Switch 2 bring-up profiles).
+- --print-games <scope>: Print comma-separated Title IDs for Gradle -PnxGames (all, switch2_fast, personal_fast, custom).
+- --gen-keystore <out.p12>: Generate a 100% deterministic RSA-2048 PKCS12 Android signing keystore from a plain-text seed.
 """
 import argparse
+import base64
 import hashlib
 import importlib.util
 from pathlib import Path
+import random
 import re
 import shutil
 import subprocess
@@ -23,26 +30,195 @@ import tempfile
 REPO = Path(__file__).resolve().parents[1]
 GAMES_DIR = REPO / "dm/games"
 TOOLS_DIR = REPO / "dm/tools"
+RES_DIR = REPO / "android/app/src/main/res"
+JAVA_DIR = REPO / "android/app/src/main/java/dev/nxnative/android"
 PROPS_FILE = REPO / "android/app/gradle.properties"
 GRADLE_FILE = REPO / "android/app/build.gradle"
-UPDATER_FILE = REPO / "android/app/src/main/java/dev/nxnative/android/Updater.java"
+UPDATER_FILE = JAVA_DIR / "Updater.java"
+DRIVER_FETCH_FILE = JAVA_DIR / "DriverFetch.java"
+MY_GAMES_FILE = REPO / "my_games.txt"
+BRAND_DIR = REPO / "foxstream_brand"
+THEME_STATE_FILE = BRAND_DIR / "theme.txt"
+EXTRA_COMMITS_FILE = BRAND_DIR / "extra_commits.txt"
+CUSTOM_ICON_PNG = BRAND_DIR / "custom_icon.png"
+
 LOCK_FILE = REPO / "dm/gfx/tools/dmsh_chain.lock"
 XLATE_BIN = REPO / "dm/gfx/tools/dmsh_xlate_bin"
 XLATE_PROJ = REPO / "dm/gfx/tools/dmsh_xlate/dmsh_xlate.csproj"
 DEFAULT_FIRST_GAME = "040074A01BF12000"
 FOXSTREAM_REPO = "tuandoan2812/foxstream"
+ADRENO_DRIVER_REPO = "tuandoan2812/Adreno-Tools-Drivers"
+ADRENO_DRIVER_LABEL = "FoxStream Custom Turnip A8xx (tuandoan2812)"
+
 DLL_NAMES = ("dmsh_xlate.dll", "Ryujinx.Graphics.Shader.dll", "Ryujinx.Common.dll")
 GAME_ID_RE = re.compile(r"^[0-9A-F]{16}$")
 GAME_ID_FIND_RE = re.compile(r"\b([0-9A-F]{16})\b")
 HEX32_RE = re.compile(r"^[0-9a-f]{32}$")
 HEX_BYTES_RE = re.compile(r"^[0-9a-f]+$")
+
 SELF_TEST_SUITES = (
     "dm/tools/tests/test_android_games.py",
     "dm/tools/tests/test_android_readiness.py",
     "dm/tools/tests/test_android_recommend.py",
     "dm/tools/tests/test_patches.py",
     "dm/tools/tests/test_android_update.py",
+    "dm/tools/tests/test_android_languages.py",
 )
+
+ADVANCED_TEST_SUITES = (
+    "dm/tools/tests/test_auto_defaults.py",
+    "dm/tools/tests/test_env_switches.py",
+    "dm/tools/tests/test_advanced_settings.py",
+    "dm/tools/tests/test_android_advanced.py",
+    "dm/tools/tests/test_nsp_romfs.py",
+)
+
+# Curated advanced commits from clean mirrors (auto-skipped if already merged by TDnative or conflicting)
+DEFAULT_ADVANCED_PICKS = (
+    # (remote_prefix, commit_sha, short_label)
+    ("peanuts", "3d9fa91cb9a59668d7c22c2baca76eefc17d8561", "Qualcomm Vulkan subgroup pin crash fix"),
+    ("peanuts", "47e97a91b8308d2022b045aba5681a68af7394ce", "Queue scheduler GPU-signalled event hitch fix"),
+    ("peanuts", "d6c53de08f8dda2dc03c9f0591d92385039255c8", "Texture cache drawn-once GPU image protection"),
+    ("nxcustom", "4b284bc1", "LDN local wireless ConnectPrivate support"),
+    ("nxcustom", "99557a26", "LDN SetWirelessControllerRestriction handler"),
+    ("nxcustom", "d80ee2d9", "Switch 2 flattened NUP System/AddressTable split"),
+)
+
+# Built-in FoxStream UI Themes (all preserve exact resource names so zero Java code breaks)
+THEMES = {
+    "fox_ember": {
+        "icon_bg": "#FF131620",
+        "fur": "#FFFF6B2B",
+        "fur_deep": "#FFE0480E",
+        "fur_light": "#FFFF9E5E",
+        "ear_tip": "#FF4A2214",
+        "cream": "#FFFFF6EC",
+        "ink": "#FF241612",
+        "blush": "#88FF7A66",
+        "light": {
+            "bn_bg": "#FFF4EFEA",
+            "bn_card": "#FFFFFFFF",
+            "bn_card_stroke": "#FFE5DCD4",
+            "bn_tint": "#FFECE3DB",
+            "bn_banana": "#FFFF6B2B",
+            "bn_banana_deep": "#FFE0480E",
+            "bn_on_banana": "#FFFFFFFF",
+            "bn_text": "#FF1E1916",
+            "bn_text_2": "#FF6E625B",
+            "bn_accent": "#FFD9430D",
+            "bn_leaf": "#FF1F6E58",
+            "bn_on_leaf": "#FFFFFFFF",
+            "bn_danger": "#FFC92A2A",
+            "bn_danger_tint": "#FFFEE2E2",
+            "bn_warn_tint": "#FFFFEDD5",
+        },
+        "night": {
+            "bn_bg": "#FF121318",
+            "bn_card": "#FF1E2029",
+            "bn_card_stroke": "#FF2E3240",
+            "bn_tint": "#FF282B38",
+            "bn_banana": "#FFFF6B2B",
+            "bn_banana_deep": "#FFE0480E",
+            "bn_on_banana": "#FF1F0D05",
+            "bn_text": "#FFF5F3F0",
+            "bn_text_2": "#FFAFAAB8",
+            "bn_accent": "#FFFF8547",
+            "bn_leaf": "#FF5EEAD4",
+            "bn_on_leaf": "#FF0B2420",
+            "bn_danger": "#FFFF8787",
+            "bn_danger_tint": "#FF3B1A1E",
+            "bn_warn_tint": "#FF3B2814",
+        },
+    },
+    "cyber_kitsune": {
+        "icon_bg": "#FF150E24",
+        "fur": "#FFFF3B6B",
+        "fur_deep": "#FFC81E51",
+        "fur_light": "#FFFF7EA0",
+        "ear_tip": "#FF4C1238",
+        "cream": "#FFFFF2F7",
+        "ink": "#FF221024",
+        "blush": "#88FF6FA5",
+        "light": {
+            "bn_bg": "#FFF6EFF7",
+            "bn_card": "#FFFFFFFF",
+            "bn_card_stroke": "#FFE5D8EB",
+            "bn_tint": "#FFEEE3F3",
+            "bn_banana": "#FFFF3B6B",
+            "bn_banana_deep": "#FFC81E51",
+            "bn_on_banana": "#FFFFFFFF",
+            "bn_text": "#FF1E1424",
+            "bn_text_2": "#FF6B5B75",
+            "bn_accent": "#FFC81E51",
+            "bn_leaf": "#FF7C3AED",
+            "bn_on_leaf": "#FFFFFFFF",
+            "bn_danger": "#FFDC2626",
+            "bn_danger_tint": "#FFFEE2E2",
+            "bn_warn_tint": "#FFFCE7F3",
+        },
+        "night": {
+            "bn_bg": "#FF0F0B1A",
+            "bn_card": "#FF1B152C",
+            "bn_card_stroke": "#FF31264D",
+            "bn_tint": "#FF261D3D",
+            "bn_banana": "#FFFF3B6B",
+            "bn_banana_deep": "#FFC81E51",
+            "bn_on_banana": "#FFFFFFFF",
+            "bn_text": "#FFF7F2FA",
+            "bn_text_2": "#FFB7A9C9",
+            "bn_accent": "#FFFF638A",
+            "bn_leaf": "#FFC084FC",
+            "bn_on_leaf": "#FF1F1033",
+            "bn_danger": "#FFFF8787",
+            "bn_danger_tint": "#FF3D1828",
+            "bn_warn_tint": "#FF3B1F36",
+        },
+    },
+    "arctic_fox": {
+        "icon_bg": "#FF0D1B2A",
+        "fur": "#FF38BDF8",
+        "fur_deep": "#FF0284C7",
+        "fur_light": "#FFBAE6FD",
+        "ear_tip": "#FF1E3A5F",
+        "cream": "#FFF8FAFC",
+        "ink": "#FF0F172A",
+        "blush": "#88FB7185",
+        "light": {
+            "bn_bg": "#FFEEF5FA",
+            "bn_card": "#FFFFFFFF",
+            "bn_card_stroke": "#FFD5E3EE",
+            "bn_tint": "#FFE2EEF7",
+            "bn_banana": "#FF0284C7",
+            "bn_banana_deep": "#FF0369A1",
+            "bn_on_banana": "#FFFFFFFF",
+            "bn_text": "#FF0F172A",
+            "bn_text_2": "#FF475569",
+            "bn_accent": "#FF0284C7",
+            "bn_leaf": "#FF0D9488",
+            "bn_on_leaf": "#FFFFFFFF",
+            "bn_danger": "#FFDC2626",
+            "bn_danger_tint": "#FFFEE2E2",
+            "bn_warn_tint": "#FFE0F2FE",
+        },
+        "night": {
+            "bn_bg": "#FF0B131E",
+            "bn_card": "#FF152232",
+            "bn_card_stroke": "#FF243850",
+            "bn_tint": "#FF1C2D42",
+            "bn_banana": "#FF38BDF8",
+            "bn_banana_deep": "#FF0284C7",
+            "bn_on_banana": "#FF082032",
+            "bn_text": "#FFF1F5F9",
+            "bn_text_2": "#FF94A3B8",
+            "bn_accent": "#FF7DD3FC",
+            "bn_leaf": "#FF5EEAD4",
+            "bn_on_leaf": "#FF082420",
+            "bn_danger": "#FFFB7185",
+            "bn_danger_tint": "#FF3B1824",
+            "bn_warn_tint": "#FF162E44",
+        },
+    },
+}
 
 
 def run(cmd, **kwargs):
@@ -89,47 +265,494 @@ def git_list_game_ids(ref: str) -> list[str]:
     return sorted(set(out))
 
 
-def rebrand_foxstream() -> None:
-    bg = GRADLE_FILE.read_text(encoding="utf-8")
-    bg_orig = bg
-    bg_replacements = [
-        (
-            'def nxLabel = providers.gradleProperty(\'nxLabel\').getOrElse(nxApp ? "Banana Native $nxApp" : \'\')',
-            'def nxLabel = providers.gradleProperty(\'nxLabel\').getOrElse(nxApp ? "FoxStream $nxApp" : \'\')',
-        ),
-        (
-            "applicationId nxLive ? 'dev.bananative.android' : nxPlay ? 'dev.nxnative.android.play' : nxApp ? \"dev.nxnative.android.$nxApp\" : 'dev.nxnative.android'",
-            "applicationId nxLive ? 'dev.foxstream.android' : nxPlay ? 'dev.foxstream.android.play' : nxApp ? \"dev.foxstream.android.$nxApp\" : 'dev.foxstream.android.test'",
-        ),
-        (
-            "resValue 'string', 'app_name', nxPlay || nxLive ? 'Banana Native' : nxApp ? nxLabel : 'Banana Native test'",
-            "resValue 'string', 'app_name', nxPlay || nxLive ? 'FoxStream' : nxApp ? nxLabel : 'FoxStream test'",
-        ),
-        (
-            "rename { nxLive ? \"banana-native-${nxVersion}${nxMinSdk < 33 ? '-android12' : ''}.apk\" : nxPlay ? 'nxnative-android-play.apk' : nxApp ? \"nxnative-android-${nxApp}.apk\" : 'nxnative-android.apk' }",
-            "rename { nxLive ? \"foxstream-${nxVersion}${nxMinSdk < 33 ? '-android12' : ''}.apk\" : nxPlay ? 'foxstream-android-play.apk' : nxApp ? \"foxstream-android-${nxApp}.apk\" : 'foxstream-android.apk' }",
-        ),
-    ]
-    for old, new in bg_replacements:
-        if old in bg:
-            bg = bg.replace(old, new, 1)
-    if bg != bg_orig:
-        GRADLE_FILE.write_text(bg, encoding="utf-8")
-        print("[foxstream] Rebranded android/app/build.gradle -> FoxStream (dev.foxstream.android)")
-    else:
-        print("[foxstream] android/app/build.gradle already branded as FoxStream")
+# ---------------------------------------------------------------------------
+# FoxStream Kitsune Mascot Vector XML & Palette Generator
+# ---------------------------------------------------------------------------
+def build_fox_vector_xml(t: dict, happy: bool) -> str:
+    extra_face = ""
+    if happy:
+        extra_face = f"""    <!-- rosy cheeks -->
+    <path android:fillColor="{t['blush']}" android:pathData="M32.9,63.5 a3.6,2.1 0 1,0 7.2,0 a3.6,2.1 0 1,0 -7.2,0 Z" />
+    <path android:fillColor="{t['blush']}" android:pathData="M67.9,63.5 a3.6,2.1 0 1,0 7.2,0 a3.6,2.1 0 1,0 -7.2,0 Z" />
+    <!-- expressive fox eyes + starlight catchlights -->
+    <path android:fillColor="{t['ink']}" android:pathData="M40.3,54.8 a2.9,3.3 0 1,0 5.8,0 a2.9,3.3 0 1,0 -5.8,0 Z" />
+    <path android:fillColor="{t['ink']}" android:pathData="M61.9,54.8 a2.9,3.3 0 1,0 5.8,0 a2.9,3.3 0 1,0 -5.8,0 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M41.9,53.5 a1.0,1.0 0 1,0 2.0,0 a1.0,1.0 0 1,0 -2.0,0 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M63.5,53.5 a1.0,1.0 0 1,0 2.0,0 a1.0,1.0 0 1,0 -2.0,0 Z" />
+    <!-- confident kitsune smile -->
+    <path android:strokeColor="{t['ink']}" android:strokeWidth="1.6" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" android:pathData="M48.8,73.0 Q51.4,75.8 54.0,73.2 Q56.6,75.8 59.2,73.0" />
+"""
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<!-- FoxStream Kitsune mascot (108 x 108, strictly inside the 66 dp adaptive icon safe circle) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- outer pointed fox ears -->
+    <path android:fillColor="{t['fur_deep']}" android:pathData="M31,50 L33,25 L50,37 Z" />
+    <path android:fillColor="{t['fur_deep']}" android:pathData="M77,50 L75,25 L58,37 Z" />
+    <!-- dark ear tips -->
+    <path android:fillColor="{t['ear_tip']}" android:pathData="M33,25 L31.8,35.5 L40.5,30.3 Z" />
+    <path android:fillColor="{t['ear_tip']}" android:pathData="M75,25 L76.2,35.5 L67.5,30.3 Z" />
+    <!-- warm cream inner ear tufts -->
+    <path android:fillColor="{t['cream']}" android:pathData="M35.5,45 L36.2,32 L46,39 Z" />
+    <path android:fillColor="{t['cream']}" android:pathData="M72.5,45 L71.8,32 L62,39 Z" />
+    <!-- main fox head & fluffy cheek ruffs -->
+    <path android:fillColor="{t['fur']}" android:pathData="M54,34 C68,34 79,43 82,57 C84,65 74,73 54,81 C34,73 24,65 26,57 C29,43 40,34 54,34 Z" />
+    <!-- forehead blaze highlight -->
+    <path android:fillColor="{t['fur_light']}" android:pathData="M54,36.5 L60,44 L54,53 L48,44 Z" />
+    <!-- two-tone cream cheek & chin mask -->
+    <path android:fillColor="{t['cream']}" android:pathData="M26.8,59.5 Q40,56.5 54,67.5 Q68,56.5 81.2,59.5 C79,69 69,75 54,81 C39,75 29,69 26.8,59.5 Z" />
+    <!-- fox nose + shine -->
+    <path android:fillColor="{t['ink']}" android:pathData="M49.8,66.5 Q54,65.2 58.2,66.5 Q56.5,70.2 54,71.5 Q51.5,70.2 49.8,66.5 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M51.8,67.3 a1.2,0.6 0 1,0 2.4,0 a1.2,0.6 0 1,0 -2.4,0 Z" />
+{extra_face}</vector>
+"""
 
-    up = UPDATER_FILE.read_text(encoding="utf-8")
-    old_up = "if (BuildConfig.NX_LIVE) return UpdateCheck.SOURCES;"
-    new_up = f'if (BuildConfig.NX_LIVE) return java.util.Collections.singletonList(UpdateCheck.github("{FOXSTREAM_REPO}"));'
-    if old_up in up:
-        up = up.replace(old_up, new_up, 1)
-        UPDATER_FILE.write_text(up, encoding="utf-8")
-        print(f"[foxstream] Pointed Updater.java -> {FOXSTREAM_REPO}")
-    else:
-        print(f"[foxstream] Updater.java already pointed to {FOXSTREAM_REPO}")
+
+def build_fox_mono_xml(happy: bool) -> str:
+    # Unified single outer contour (no overlapping ear-head subpaths) + clean evenOdd interior cutouts
+    outer = (
+        "M54,34 C55.5,34 57,34.2 58.4,34.5 L75,25 L77.2,45.2 "
+        "C79.8,48.6 81.3,52.6 82,57 C84,65 74,73 54,81 "
+        "C34,73 24,65 26,57 C26.7,52.6 28.2,48.6 30.8,45.2 "
+        "L33,25 L49.6,34.5 C51,34.2 52.5,34 54,34 Z"
+    )
+    cutouts = (
+        " M35.5,44.5 L36.2,32.5 L45.5,39 Z"
+        " M72.5,44.5 L71.8,32.5 L62.5,39 Z"
+        " M50,66.5 L58,66.5 L54,71.5 Z"
+        " M28,60 Q41,56 49.5,67 L47.5,68.5 Q40,59 28,62.5 Z"
+        " M80,60 Q67,56 58.5,67 L60.5,68.5 Q68,59 80,62.5 Z"
+    )
+    if happy:
+        cutouts += (
+            " M40.3,55.2 a3.1,3.4 0 1,0 6.2,0 a3.1,3.4 0 1,0 -6.2,0 Z"
+            " M61.5,55.2 a3.1,3.4 0 1,0 6.2,0 a3.1,3.4 0 1,0 -6.2,0 Z"
+        )
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<!-- FoxStream Kitsune monochrome silhouette for Android 13+ themed icons -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="{outer}{cutouts}" />
+</vector>
+"""
 
 
+def build_colors_xml(icon_bg: str, c: dict, night: bool) -> str:
+    header = "Dark mode FoxStream palette" if night else "Light mode FoxStream palette + adaptive icon background"
+    bg_line = "" if night else f'    <color name="ic_launcher_background">{icon_bg}</color>\n\n'
+    rows = "\n".join(f'    <color name="{k}">{v}</color>' for k, v in c.items())
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- {header} -->
+{bg_line}{rows}
+</resources>
+"""
+
+
+def apply_fox_theme_and_icon(theme_name: str) -> None:
+    if theme_name == "keep_repo_theme":
+        if THEME_STATE_FILE.is_file():
+            saved = THEME_STATE_FILE.read_text(encoding="utf-8").strip().lower()
+            theme_name = saved if saved in THEMES or saved == "classic_banana" else "fox_ember"
+        else:
+            theme_name = "fox_ember"
+
+    if theme_name == "classic_banana":
+        print("[foxstream] Theme=classic_banana: keeping upstream icon & colors")
+        return
+
+    if theme_name not in THEMES:
+        print(f"[foxstream] Unknown theme {theme_name!r}, falling back to fox_ember")
+        theme_name = "fox_ember"
+
+    if not RES_DIR.is_dir():
+        return
+
+    t = THEMES[theme_name]
+    draw_dir = RES_DIR / "drawable"
+    val_dir = RES_DIR / "values"
+    night_dir = RES_DIR / "values-night"
+
+    if draw_dir.is_dir():
+        (draw_dir / "ic_banana.xml").write_text(build_fox_vector_xml(t, happy=False), encoding="utf-8")
+        (draw_dir / "ic_banana_happy.xml").write_text(build_fox_vector_xml(t, happy=True), encoding="utf-8")
+        (draw_dir / "ic_banana_mono.xml").write_text(build_fox_mono_xml(happy=False), encoding="utf-8")
+        (draw_dir / "ic_banana_happy_mono.xml").write_text(build_fox_mono_xml(happy=True), encoding="utf-8")
+
+        # Optional drop-in custom PNG icon support (foxstream_brand/custom_icon.png)
+        fg_xml = draw_dir / "ic_launcher_foreground.xml"
+        nodpi_dir = RES_DIR / "drawable-nodpi"
+        custom_dst = nodpi_dir / "ic_fox_custom.png"
+        if CUSTOM_ICON_PNG.is_file():
+            nodpi_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                from PIL import Image  # type: ignore
+                im = Image.open(CUSTOM_ICON_PNG).convert("RGBA")
+                # Place inside 108dp canvas (432x432) within 68dp safe zone (272x272) so launcher masks never crop it
+                canvas = Image.new("RGBA", (432, 432), (0, 0, 0, 0))
+                im.thumbnail((280, 280), Image.Resampling.LANCZOS)
+                ox = (432 - im.width) // 2
+                oy = (432 - im.height) // 2
+                canvas.paste(im, (ox, oy), im)
+                canvas.save(custom_dst, format="PNG")
+            except Exception:
+                shutil.copy2(CUSTOM_ICON_PNG, custom_dst)
+            fg_xml.write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n'
+                '    <item android:drawable="@drawable/ic_fox_custom" />\n'
+                '    <item android:drawable="@drawable/ic_launcher_badge" />\n'
+                '</layer-list>\n',
+                encoding="utf-8",
+            )
+            print("[foxstream] Applied custom PNG launcher icon from foxstream_brand/custom_icon.png")
+        else:
+            if custom_dst.is_file():
+                custom_dst.unlink()
+            if fg_xml.is_file():
+                fg_xml.write_text(
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n'
+                    '    <item android:drawable="@drawable/ic_banana_happy" />\n'
+                    '    <item android:drawable="@drawable/ic_launcher_badge" />\n'
+                    '</layer-list>\n',
+                    encoding="utf-8",
+                )
+
+    if val_dir.is_dir():
+        (val_dir / "colors.xml").write_text(build_colors_xml(t["icon_bg"], t["light"], night=False), encoding="utf-8")
+    if night_dir.is_dir():
+        (night_dir / "colors.xml").write_text(build_colors_xml(t["icon_bg"], t["night"], night=True), encoding="utf-8")
+
+    BRAND_DIR.mkdir(parents=True, exist_ok=True)
+    THEME_STATE_FILE.write_text(theme_name + "\n", encoding="utf-8")
+    print(f"[foxstream] Applied FoxStream Kitsune mascot & {theme_name!r} UI palette")
+
+
+def rebrand_foxstream(theme_name: str = "keep_repo_theme") -> None:
+    if GRADLE_FILE.is_file():
+        bg = GRADLE_FILE.read_text(encoding="utf-8")
+        bg_orig = bg
+        bg_replacements = [
+            (
+                'def nxLabel = providers.gradleProperty(\'nxLabel\').getOrElse(nxApp ? "Banana Native $nxApp" : \'\')',
+                'def nxLabel = providers.gradleProperty(\'nxLabel\').getOrElse(nxApp ? "FoxStream $nxApp" : \'\')',
+            ),
+            (
+                "applicationId nxLive ? 'dev.bananative.android' : nxPlay ? 'dev.nxnative.android.play' : nxApp ? \"dev.nxnative.android.$nxApp\" : 'dev.nxnative.android'",
+                "applicationId nxLive ? 'dev.foxstream.android' : nxPlay ? 'dev.foxstream.android.play' : nxApp ? \"dev.foxstream.android.$nxApp\" : 'dev.foxstream.android.test'",
+            ),
+            (
+                "resValue 'string', 'app_name', nxPlay || nxLive ? 'Banana Native' : nxApp ? nxLabel : 'Banana Native test'",
+                "resValue 'string', 'app_name', nxPlay || nxLive ? 'FoxStream' : nxApp ? nxLabel : 'FoxStream test'",
+            ),
+            (
+                "rename { nxLive ? \"banana-native-${nxVersion}${nxMinSdk < 33 ? '-android12' : ''}.apk\" : nxPlay ? 'nxnative-android-play.apk' : nxApp ? \"nxnative-android-${nxApp}.apk\" : 'nxnative-android.apk' }",
+                "rename { nxLive ? \"foxstream-${nxVersion}${nxMinSdk < 33 ? '-android12' : ''}.apk\" : nxPlay ? 'foxstream-android-play.apk' : nxApp ? \"foxstream-android-${nxApp}.apk\" : 'foxstream-android.apk' }",
+            ),
+        ]
+        for old, new in bg_replacements:
+            if old in bg:
+                bg = bg.replace(old, new, 1)
+        if bg != bg_orig:
+            GRADLE_FILE.write_text(bg, encoding="utf-8")
+            print("[foxstream] Rebranded android/app/build.gradle -> FoxStream (dev.foxstream.android)")
+
+    if UPDATER_FILE.is_file():
+        up = UPDATER_FILE.read_text(encoding="utf-8")
+        old_up = "if (BuildConfig.NX_LIVE) return UpdateCheck.SOURCES;"
+        new_up = f'if (BuildConfig.NX_LIVE) return java.util.Collections.singletonList(UpdateCheck.github("{FOXSTREAM_REPO}"));'
+        if old_up in up:
+            up = up.replace(old_up, new_up, 1)
+            UPDATER_FILE.write_text(up, encoding="utf-8")
+            print(f"[foxstream] Pointed Updater.java -> {FOXSTREAM_REPO}")
+
+    # Pin tuandoan2812/Adreno-Tools-Drivers at the very top of DriverFetch.java's in-app downloader
+    if DRIVER_FETCH_FILE.is_file():
+        df = DRIVER_FETCH_FILE.read_text(encoding="utf-8")
+        if ADRENO_DRIVER_REPO not in df and "static final String[][] REPOS = {" in df:
+            anchor = "static final String[][] REPOS = {\n"
+            entry = f'        {{"{ADRENO_DRIVER_REPO}", "{ADRENO_DRIVER_LABEL}"}},\n'
+            df = df.replace(anchor, anchor + entry, 1)
+            DRIVER_FETCH_FILE.write_text(df, encoding="utf-8")
+            print(f"[foxstream] Added {ADRENO_DRIVER_REPO} as #1 GPU Driver download source in DriverFetch.java")
+
+    apply_fox_theme_and_icon(theme_name)
+
+
+# ---------------------------------------------------------------------------
+# Deterministic Zero-PC PKCS12 Keystore Generator
+# ---------------------------------------------------------------------------
+def _asn1_len(n: int) -> bytes:
+    if n < 0x80:
+        return bytes([n])
+    b = n.to_bytes((n.bit_length() + 7) // 8, "big")
+    return bytes([0x80 | len(b)]) + b
+
+
+def _asn1_tlv(tag: int, body: bytes) -> bytes:
+    return bytes([tag]) + _asn1_len(len(body)) + body
+
+
+def _asn1_int(val: int) -> bytes:
+    if val == 0:
+        return _asn1_tlv(0x02, b"\x00")
+    b = val.to_bytes((val.bit_length() + 7) // 8, "big")
+    if b[0] & 0x80:
+        b = b"\x00" + b
+    return _asn1_tlv(0x02, b)
+
+
+def _det_prime(rng: random.Random, bits: int) -> int:
+    while True:
+        n = rng.getrandbits(bits) | (1 << (bits - 1)) | (1 << (bits - 2)) | 1
+        if n % 3 == 0 or n % 5 == 0 or n % 7 == 0 or (n - 1) % 65537 == 0:
+            continue
+        d, s = n - 1, 0
+        while d % 2 == 0:
+            d //= 2
+            s += 1
+        ok = True
+        for a in (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37):
+            x = pow(a, d, n)
+            if x == 1 or x == n - 1:
+                continue
+            for _ in range(s - 1):
+                x = pow(x, 2, n)
+                if x == n - 1:
+                    break
+            else:
+                ok = False
+                break
+        if ok:
+            return n
+
+
+def generate_deterministic_keystore(out_path: Path, seed_str: str, alias: str, password: str) -> str:
+    """Create a 100% deterministic RSA-2048 X.509 certificate + PKCS12 keystore from seed_str."""
+    seed = hashlib.sha256(("foxstream-signing-key-v1:" + seed_str).encode("utf-8")).digest()
+    rng = random.Random(seed)
+    p = _det_prime(rng, 1024)
+    q = _det_prime(rng, 1024)
+    if p < q:
+        p, q = q, p
+    n = p * q
+    e = 65537
+    phi = (p - 1) * (q - 1)
+    d = pow(e, -1, phi)
+    dp, dq, qinv = d % (p - 1), d % (q - 1), pow(q, -1, p)
+
+    priv_der = _asn1_tlv(0x30, b"".join([
+        _asn1_int(0), _asn1_int(n), _asn1_int(e), _asn1_int(d),
+        _asn1_int(p), _asn1_int(q), _asn1_int(dp), _asn1_int(dq), _asn1_int(qinv),
+    ]))
+    oid_rsa = _asn1_tlv(0x30, _asn1_tlv(0x06, bytes.fromhex("2a864886f70d010101")) + b"\x05\x00")
+    pub_der = _asn1_tlv(0x30, _asn1_int(n) + _asn1_int(e))
+    spki = _asn1_tlv(0x30, oid_rsa + _asn1_tlv(0x03, b"\x00" + pub_der))
+
+    oid_sha256_rsa = _asn1_tlv(0x30, _asn1_tlv(0x06, bytes.fromhex("2a864886f70d01010b")) + b"\x05\x00")
+    cn_attr = _asn1_tlv(0x31, _asn1_tlv(0x30, _asn1_tlv(0x06, bytes.fromhex("550403")) + _asn1_tlv(0x0C, b"FoxStream")))
+    name_dn = _asn1_tlv(0x30, cn_attr)
+    validity = _asn1_tlv(0x30, _asn1_tlv(0x17, b"260101000000Z") + _asn1_tlv(0x18, b"20560101000000Z"))
+    version_v3 = _asn1_tlv(0xA0, _asn1_int(2))
+    serial_num = int.from_bytes(hashlib.sha256(seed + b":serial").digest()[:15], "big") | 1
+    tbs = _asn1_tlv(0x30, version_v3 + _asn1_int(serial_num) + oid_sha256_rsa + name_dn + validity + name_dn + spki)
+
+    digest_info = bytes.fromhex("3031300d060960864801650304020105000420") + hashlib.sha256(tbs).digest()
+    ps = b"\xff" * (256 - len(digest_info) - 3)
+    em = b"\x00\x01" + ps + b"\x00" + digest_info
+    sig_bytes = pow(int.from_bytes(em, "big"), d, n).to_bytes(256, "big")
+    cert_der = _asn1_tlv(0x30, tbs + oid_sha256_rsa + _asn1_tlv(0x03, b"\x00" + sig_bytes))
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if out_path.exists():
+        out_path.unlink()
+    with tempfile.TemporaryDirectory(prefix="fox-ks-") as td:
+        td_p = Path(td)
+        key_pem = td_p / "key.pem"
+        cert_pem = td_p / "cert.pem"
+        key_pem.write_text("-----BEGIN RSA PRIVATE KEY-----\n" + base64.encodebytes(priv_der).decode() + "-----END RSA PRIVATE KEY-----\n")
+        cert_pem.write_text("-----BEGIN CERTIFICATE-----\n" + base64.encodebytes(cert_der).decode() + "-----END CERTIFICATE-----\n")
+        subprocess.run([
+            "openssl", "pkcs12", "-export",
+            "-inkey", str(key_pem), "-in", str(cert_pem),
+            "-name", alias, "-out", str(out_path),
+            "-passout", f"pass:{password}",
+        ], check=True)
+    fp = hashlib.sha256(cert_der).hexdigest()
+    print(f"[foxstream] Generated deterministic keystore {out_path} (alias={alias}, cert_sha256={fp[:16]}...)")
+    return fp
+
+
+# ---------------------------------------------------------------------------
+# Safe Auto-Try Advanced Patch Harvester (Group 2)
+# ---------------------------------------------------------------------------
+def parse_extra_commits() -> list[tuple[str, str, str]]:
+    if not EXTRA_COMMITS_FILE.is_file():
+        return []
+    out = []
+    for raw in EXTRA_COMMITS_FILE.read_text(encoding="utf-8").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] in ("peanuts", "nxcustom", "tdnative"):
+            label = " ".join(parts[2:]) if len(parts) > 2 else f"custom {parts[0]}:{parts[1][:8]}"
+            out.append((parts[0], parts[1], label))
+        elif re.fullmatch(r"[0-9a-fA-F]{7,40}", parts[0]):
+            out.append(("nxcustom", parts[0], f"custom {parts[0][:8]}"))
+    return out
+
+
+def normalize_mirror_patch(raw_patch: str, remote_name: str) -> str:
+    """Remap peanuts-docs/ -> docs/ and strip mirror-private paths (e.g. peanuts/tests/*) so core C/Python fixes apply cleanly."""
+    if remote_name == "peanuts":
+        raw_patch = raw_patch.replace("a/peanuts-docs/", "a/docs/").replace("b/peanuts-docs/", "b/docs/")
+
+    # Split diff by file sections and drop sections targeting mirror-only folders or prose docs that frequently diverge
+    chunks = re.split(r"(?m)^(?=diff --git )", raw_patch)
+    kept_chunks = [chunks[0]]
+    for ch in chunks[1:]:
+        m = re.match(r"diff --git a/(\S+) b/(\S+)", ch)
+        if not m:
+            continue
+        dst = m.group(2)
+        if dst.startswith(("peanuts/", ".github/", ".forgejo/")):
+            continue
+        if dst == "android/README.md" or (dst.startswith("docs/") and dst.endswith(".md")):
+            # Prose markdown docs diverge across forks and aren't needed for runtime/TSV functionality
+            continue
+        kept_chunks.append(ch)
+    if len(kept_chunks) <= 1:
+        return ""
+    return "".join(kept_chunks)
+
+
+def harvest_advanced_commits() -> None:
+    """Try applying curated non-game C/Java/Python improvements from clean mirrors.
+    Any commit already upstream, missing, conflicting, or failing unit tests is cleanly skipped without breaking sync."""
+    candidates = list(DEFAULT_ADVANCED_PICKS) + parse_extra_commits()
+    existing_adv_tests = [s for s in (*SELF_TEST_SUITES, *ADVANCED_TEST_SUITES) if (REPO / s).is_file()]
+    applied = []
+    skipped = []
+
+    for remote_name, sha, label in candidates:
+        # Resolve commit SHA if remote was fetched
+        r_rev = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}"],
+            cwd=REPO, capture_output=True, text=True,
+        )
+        if r_rev.returncode != 0:
+            skipped.append((f"{remote_name}:{sha[:8]}", "commit not fetched / unavailable"))
+            continue
+        full_sha = r_rev.stdout.strip()
+
+        # Skip if already an ancestor of HEAD
+        r_anc = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", full_sha, "HEAD"],
+            cwd=REPO, capture_output=True, text=True,
+        )
+        if r_anc.returncode == 0:
+            skipped.append((f"{remote_name}:{sha[:8]}", "already in HEAD"))
+            continue
+
+        r_show = subprocess.run(
+            ["git", "show", "--pretty=format:", "--patch", "--binary", full_sha],
+            cwd=REPO, capture_output=True, text=True,
+        )
+        if r_show.returncode != 0 or not r_show.stdout.strip():
+            skipped.append((f"{remote_name}:{sha[:8]}", "empty or unreadable diff"))
+            continue
+
+        patch_txt = normalize_mirror_patch(r_show.stdout, remote_name)
+        if not patch_txt.strip():
+            skipped.append((f"{remote_name}:{sha[:8]}", "no applicable runtime files"))
+            continue
+
+        with tempfile.NamedTemporaryFile("w", suffix=".patch", encoding="utf-8", delete=False) as tf:
+            tf.write(patch_txt)
+            patch_file = Path(tf.name)
+
+        try:
+            # Check if reverse applies (meaning already merged under a different SHA in TDnative!)
+            r_rev_chk = subprocess.run(
+                ["git", "apply", "--reverse", "--check", str(patch_file)],
+                cwd=REPO, capture_output=True, text=True,
+            )
+            if r_rev_chk.returncode == 0:
+                skipped.append((f"{remote_name}:{sha[:8]}", "already applied upstream"))
+                continue
+
+            r_chk = subprocess.run(
+                ["git", "apply", "--check", str(patch_file)],
+                cwd=REPO, capture_output=True, text=True,
+            )
+            if r_chk.returncode != 0:
+                skipped.append((f"{remote_name}:{sha[:8]}", "diverged/conflict (auto-skipped safely)"))
+                continue
+
+            # Snapshot touched paths so we can revert cleanly if unit tests object
+            touched = re.findall(r"(?m)^diff --git a/(\S+) b/(\S+)", patch_txt)
+            touched_paths = sorted({p for pair in touched for p in pair})
+            file_backups: dict[str, bytes | None] = {}
+            for rel in touched_paths:
+                fp = REPO / rel
+                file_backups[rel] = fp.read_bytes() if fp.is_file() else None
+
+            r_ap = subprocess.run(
+                ["git", "apply", str(patch_file)],
+                cwd=REPO, capture_output=True, text=True,
+            )
+            if r_ap.returncode != 0:
+                for rel, data in file_backups.items():
+                    fp = REPO / rel
+                    if data is None:
+                        fp.unlink(missing_ok=True)
+                    else:
+                        fp.parent.mkdir(parents=True, exist_ok=True)
+                        fp.write_bytes(data)
+                skipped.append((f"{remote_name}:{sha[:8]}", "apply failed"))
+                continue
+
+            if existing_adv_tests:
+                r_tst = subprocess.run(
+                    [sys.executable, "-m", "unittest", *existing_adv_tests],
+                    cwd=REPO, capture_output=True, text=True,
+                )
+                if r_tst.returncode != 0:
+                    for rel, data in file_backups.items():
+                        fp = REPO / rel
+                        if data is None:
+                            fp.unlink(missing_ok=True)
+                        else:
+                            fp.parent.mkdir(parents=True, exist_ok=True)
+                            fp.write_bytes(data)
+                    skipped.append((f"{remote_name}:{sha[:8]}", "reverted (unit test mismatch)"))
+                    continue
+
+            applied.append((f"{remote_name}:{sha[:8]}", label))
+        finally:
+            patch_file.unlink(missing_ok=True)
+
+    print(f"[foxstream] Advanced patches: applied {len(applied)}, skipped {len(skipped)}")
+    for ref_id, lbl in applied:
+        print(f"  [applied] {ref_id} — {lbl}")
+    for ref_id, why in skipped:
+        print(f"  [skip]    {ref_id} — {why}")
+
+
+# ---------------------------------------------------------------------------
+# Game Profile Harvesting & Self-Healing
+# ---------------------------------------------------------------------------
 def has_valid_android_profile(game_dir: Path) -> bool:
     tsv = game_dir / "game.tsv"
     smap = game_dir / "shader_map.tsv"
@@ -149,8 +772,6 @@ def parse_tsv_rows(tsv_path: Path) -> list[tuple[str, list[str]]]:
 
 
 def merge_missing_base_builds(tsv_path: Path, base_tsv_path: Path | None) -> None:
-    """If replacing an Apple-only profile that already existed in TDnative, preserve any build/nro_build rows
-    so sdk_patches.py never loses a referenced SDK build ID."""
     if base_tsv_path is None or not base_tsv_path.is_file():
         return
     cur_lines = tsv_path.read_text(encoding="utf-8").splitlines()
@@ -175,7 +796,6 @@ def merge_missing_base_builds(tsv_path: Path, base_tsv_path: Path | None) -> Non
 
 
 def heal_android_builds(tsv_path: Path) -> bool:
-    """Ensure android_builds only names versions registered in build rows (build.gradle buildsOf rule)."""
     raw_lines = tsv_path.read_text(encoding="utf-8").splitlines()
     builds = []
     for line in raw_lines:
@@ -204,8 +824,6 @@ def heal_android_builds(tsv_path: Path) -> bool:
 
 
 def heal_recommend_citations(tsv_path: Path) -> None:
-    """Ensure every recommend row has a preceding # comment mentioning README.md or docs/reference
-    (required by dm/tools/tests/test_android_recommend.py::Rows.test_rows_cite_notes)."""
     lines = tsv_path.read_text(encoding="utf-8").splitlines()
     out: list[str] = []
     changed = False
@@ -414,7 +1032,6 @@ def validate_patches_py(gid: str, gdir: Path, existing_claims: dict[tuple[str, s
         for entry in binding:
             err = docs_patches.binding_error(entry, own=True)
             if err is not None:
-                # Replace invalid upstream BINDING doc metadata with canonical unreviewed binding
                 txt = pfile.read_text(encoding="utf-8")
                 txt = re.sub(r"(?ms)^BINDING\s*=\s*\[.*?\n\]\s*", "", txt)
                 txt += (
@@ -525,7 +1142,6 @@ def child_program_ids_in_ref(ref: str, gid: str) -> list[str]:
 
 
 def reconcile_tdnative_profiles(td_ref: str) -> None:
-    """When TDnative officially supports a game on Android, ensure TDnative's profile wins cleanly."""
     if not git_ref_exists(td_ref):
         print(f"[foxstream] TDnative ref {td_ref!r} not found; skipping reconcile")
         return
@@ -560,7 +1176,6 @@ def harvest_profiles(
     session_backup_dir: Path,
     harvest_ledger: dict[str, tuple[list[str], dict[str, Path]]],
 ) -> None:
-    """Harvest and self-heal game profiles from peanuts_custom (mode='peanuts') or nxnative_custom (mode='nxnative')."""
     if not git_ref_exists(source_ref):
         print(f"[foxstream] Mirror ref {source_ref!r} not available; skipping {mode} harvest")
         return
@@ -580,7 +1195,6 @@ def harvest_profiles(
         if mode == "peanuts" and not git_path_exists(source_ref, f"dm/games/{gid}/shader_map.tsv"):
             continue
 
-        # Never overwrite an official Android profile maintained by TDnative
         if has_td:
             if git_path_exists(td_ref, f"dm/games/{gid}/readiness.tsv"):
                 continue
@@ -596,7 +1210,6 @@ def harvest_profiles(
 
         backups: dict[str, Path] = {}
         for tid in touched_ids:
-            # Keep the earliest pre-harvest state if harvested across multiple passes
             if tid in harvest_ledger and tid in harvest_ledger[tid][1]:
                 backups[tid] = harvest_ledger[tid][1][tid]
                 continue
@@ -688,6 +1301,19 @@ def read_props_games() -> list[str]:
         if line.startswith("nxGames="):
             return [g.strip() for g in line[len("nxGames="):].split(",") if g.strip()]
     return []
+
+
+def read_personal_games() -> list[str]:
+    """Read personal favorite Title IDs from my_games.txt (supports comments after #)."""
+    if not MY_GAMES_FILE.is_file():
+        return []
+    ids = []
+    for raw in MY_GAMES_FILE.read_text(encoding="utf-8").splitlines():
+        clean = raw.split("#", 1)[0].strip().upper()
+        for m in GAME_ID_FIND_RE.findall(clean):
+            if m not in ids:
+                ids.append(m)
+    return ids
 
 
 def sync_games_list() -> None:
@@ -795,8 +1421,6 @@ def sync_shader_chain() -> None:
 def run_self_tests_with_quarantine(
     harvest_ledger: dict[str, tuple[list[str], dict[str, Path]]],
 ) -> None:
-    """Run FoxStream's core unit tests; if any harvested game violates an existing or future test rule,
-    automatically quarantine/rollback ONLY the offending harvested profile(s) until 100% green."""
     existing_suites = [s for s in SELF_TEST_SUITES if (REPO / s).is_file()]
     if not existing_suites:
         return
@@ -842,7 +1466,6 @@ def run_self_tests_with_quarantine(
 
 
 def is_valid_buildable_profile(gid: str) -> bool:
-    """Fast build-time check ensuring a dm/games/<gid> profile compiles cleanly in Gradle & CMake."""
     gdir = GAMES_DIR / gid
     tsv = gdir / "game.tsv"
     if not (GAME_ID_RE.fullmatch(gid) and tsv.is_file()):
@@ -873,7 +1496,6 @@ def is_valid_buildable_profile(gid: str) -> bool:
 
 
 def discover_switch2_bringup_games(already_listed: set[str]) -> list[str]:
-    """Find valid 0400* Switch 2 profiles in dm/games/ (e.g. Stellar Blade, Elden Ring) not yet in gradle.properties."""
     extra_sw2 = []
     for gdir in sorted(GAMES_DIR.glob("0400*")):
         gid = gdir.name
@@ -906,6 +1528,15 @@ def print_games(scope: str, extra_csv: str) -> None:
         for g in sw2_bringup + extra:
             if g not in picked:
                 picked.append(g)
+    elif scope == "personal_fast":
+        picked = [DEFAULT_FIRST_GAME]
+        personal = [g for g in read_personal_games() if is_valid_buildable_profile(g)]
+        if not personal:
+            # Fallback to Switch 2 fast list if my_games.txt has not been uploaded yet
+            personal = [g for g in all_games if g.startswith("0400")] + discover_switch2_bringup_games(set(all_games))
+        for g in personal + extra:
+            if g not in picked:
+                picked.append(g)
     else:
         picked = [DEFAULT_FIRST_GAME]
         for g in extra:
@@ -916,18 +1547,35 @@ def print_games(scope: str, extra_csv: str) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--rebrand", action="store_true", help="Apply FoxStream branding & updater URL")
+    ap.add_argument("--rebrand", action="store_true", help="Apply FoxStream branding, Fox UI mascot/palette & driver repo")
+    ap.add_argument(
+        "--theme",
+        default="keep_repo_theme",
+        choices=["keep_repo_theme", "fox_ember", "cyber_kitsune", "arctic_fox", "classic_banana"],
+        help="FoxStream UI color & mascot theme",
+    )
     ap.add_argument("--tdnative-ref", default="", help="TDnative git ref whose official Android profiles take precedence")
     ap.add_argument("--reconcile-tdnative", action="store_true", help="Reconcile official Android profiles from --tdnative-ref")
     ap.add_argument("--harvest-peanuts", default="", help="Harvest Android-ready profiles from peanuts_custom ref (e.g. peanuts/dev)")
     ap.add_argument("--harvest-nxnative", default="", help="Harvest Switch 2 (0400*) profiles from nxnative_custom ref (e.g. nxcustom/main)")
+    ap.add_argument("--harvest-advanced", action="store_true", help="Safely auto-try curated GPU/scheduler/LDN/NUP commits from clean mirrors")
     ap.add_argument("--enable-from", help="Enable newly touched game profiles since this git ref")
     ap.add_argument("--sync-games", action="store_true", help="Sync gradle.properties nxGames with readiness.tsv")
     ap.add_argument("--sync-chain", action="store_true", help="Sync shader translator DLLs, lock file, and C headers")
     ap.add_argument("--self-test", action="store_true", help="Run unit tests and auto-quarantine any failing harvested profile")
-    ap.add_argument("--print-games", choices=["switch2_fast", "custom", "all"], help="Print comma-separated Title IDs")
+    ap.add_argument("--print-games", choices=["switch2_fast", "personal_fast", "custom", "all"], help="Print comma-separated Title IDs")
     ap.add_argument("--extra-games", default="", help="Extra comma-separated Title IDs for --print-games")
+    ap.add_argument("--gen-keystore", default="", help="Output path for deterministic PKCS12 keystore (.p12)")
+    ap.add_argument("--ks-seed", default="", help="Secret seed string for --gen-keystore")
+    ap.add_argument("--ks-alias", default="foxstream", help="Key alias for --gen-keystore")
+    ap.add_argument("--ks-pass", default="foxstream2026", help="Store/key password for --gen-keystore")
     args = ap.parse_args()
+
+    if args.gen_keystore:
+        if not args.ks_seed:
+            sys.exit("[RED] --ks-seed is required with --gen-keystore")
+        generate_deterministic_keystore(Path(args.gen_keystore), args.ks_seed, args.ks_alias, args.ks_pass)
+        return
 
     if args.print_games:
         print_games(args.print_games, args.extra_games)
@@ -937,14 +1585,16 @@ def main() -> None:
         session_backup_dir = Path(session_tmp)
         harvest_ledger: dict[str, tuple[list[str], dict[str, Path]]] = {}
 
-        if args.rebrand:
-            rebrand_foxstream()
         if args.reconcile_tdnative and args.tdnative_ref:
             reconcile_tdnative_profiles(args.tdnative_ref)
+        if args.harvest_advanced:
+            harvest_advanced_commits()
         if args.harvest_peanuts:
             harvest_profiles(args.harvest_peanuts, args.tdnative_ref, "peanuts", session_backup_dir, harvest_ledger)
         if args.harvest_nxnative:
             harvest_profiles(args.harvest_nxnative, args.tdnative_ref, "nxnative", session_backup_dir, harvest_ledger)
+        if args.rebrand:
+            rebrand_foxstream(args.theme)
         if args.enable_from:
             enable_touched_games(args.enable_from)
         if args.sync_games:
