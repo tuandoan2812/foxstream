@@ -1419,6 +1419,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - A file mod's models or effects are missing and the log says the shader is not in the shader library. → [A RomFS mod adds shaders absent from the game library](../reference/shaders.md#a-romfs-mod-adds-shaders-absent-from-the-game-library)
 - a compute shader has a 32-element storage-image array in set 0, and a binding dump shows every element unbound. → [Vulkan storage-image arrays with a handle in a compute uniform buffer](../reference/shaders.md#vulkan-storage-image-arrays-with-a-handle-in-a-compute-uniform-buffer)
 - A shader scan can be killed while preparing a Unity game with a multi-gigabyte bundle. → [Large UnityFS bundles exhaust memory during Prepare](../reference/shaders.md#large-unityfs-bundles-exhaust-memory-during-prepare)
+- Prepare runs out of memory while resuming a shader split with many large archive jobs already scanned. → [Resuming shader discovery can exhaust memory](../reference/shaders.md#resuming-shader-discovery-can-exhaust-memory)
 
 ## Cheats on a Switch
 
