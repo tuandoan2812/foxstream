@@ -852,6 +852,39 @@ def strip_tsv_key(tsv_path: Path, key: str) -> bool:
     return False
 
 
+LARGE_MODULE_MEM_USED_FIXES = {
+    # ELDEN RING Tarnished Edition (0400F5802371E000): rewritten modules (0x54d8000 = 84.84 MiB) exceed
+    # default mem_used (0x4000000 = 64 MiB); on TDnative's hle_svc.c (image_bytes() check), nninitStartup's
+    # SetHeapSize(0x233c00000) fails ResultLimitReached unless mem_used >= 0x5600000.
+    "0400F5802371E000": "0x5800000",
+}
+
+
+def heal_large_module_mem_used(gid: str, tsv_path: Path) -> bool:
+    want = LARGE_MODULE_MEM_USED_FIXES.get(gid)
+    if not want or not tsv_path.is_file():
+        return False
+    hle_svc = REPO / "dm/host/hle_svc.c"
+    if hle_svc.is_file() and "APP_POOL - image" not in hle_svc.read_text(encoding="utf-8", errors="ignore"):
+        return False
+    rows = parse_tsv_rows(tsv_path)
+    if any(k == "mem_used" for k, _ in rows):
+        return False
+    raw_lines = tsv_path.read_text(encoding="utf-8").splitlines()
+    out = []
+    inserted = False
+    for ln in raw_lines:
+        out.append(ln)
+        if not inserted and ln.startswith("app_pool\t"):
+            out.append(f"mem_used\t{want}")
+            inserted = True
+    if not inserted:
+        out.append(f"mem_used\t{want}")
+    tsv_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+    print(f"[foxstream] Healed {gid}/game.tsv: added mem_used {want} for TDnative SetHeapSize compatibility")
+    return True
+
+
 def ensure_tools_on_syspath() -> None:
     for p in (str(TOOLS_DIR), str(GAMES_DIR)):
         if p not in sys.path:
@@ -1058,6 +1091,7 @@ def validate_and_heal_profile(
         return False, "missing shader_map.tsv"
     if not heal_android_builds(tsv):
         return False, "no build rows in game.tsv"
+    heal_large_module_mem_used(gid, tsv)
 
     if check_shipped_window_table:
         tgp = TOOLS_DIR / "tests/test_game_profile.py"
@@ -1328,6 +1362,7 @@ def sync_games_list() -> None:
                 has_status = True
         if has_status:
             if has_valid_android_profile(t.parent):
+                heal_large_module_mem_used(t.parent.name, t.parent / "game.tsv")
                 ready.add(t.parent.name)
             else:
                 t.unlink()
