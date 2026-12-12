@@ -694,3 +694,10 @@ The APK build also runs `nxPackToolsCheck` on the generated `tools.zip` before s
 - **Cause:** the packer chose the base profile before reading the selected update's own NPDM. The program and its add-on content have separate identities.
 - **Fix:** read the selected program before loading its profile. Accept the Switch 2 counterpart when the update provides both code and RomFS. Keep the existing DLC indices and reject unrelated programs or incomplete cross-edition updates. IoStore shader probing opens only the adjacent TOCs, and the Oodle worker discards failed streams and preserves its diagnostics.
 - **Found on:** Red Dead Redemption: Nintendo Switch 2 Edition upstream. The Android selection and upgrade DLC are covered with synthetic fixtures.
+
+### Windows path separators in IoStore and Frostbite
+
+- **Symptom:** A shader split on Windows misses indexed sources or writes labels that differ from the same split on Android or macOS.
+- **Cause:** Unreal stores slash-delimited virtual paths, but IoStore used host path normalization. Frostbite passes slash-delimited install chunks to a host file lookup.
+- **Fix:** Normalize archive labels with POSIX rules and join each Frostbite path component using the host path APIs. Normalize standalone GL and Vulkan source labels to slashes.
+- **Found on:** [nxnative PR #3985](https://github.com/seedds/nxnative/pull/3985).
