@@ -7,6 +7,7 @@
 // stage, or of an indirect draw, it is not (logged once)
 #if defined(__ANDROID__)
 #include "vka.h"
+#include "vka_tess.h"
 #include "vka_prim_restart.h"
 #include "vka_skipwarn.h"
 #include "vka_gmem.h"
@@ -604,7 +605,7 @@ static VkImageView bcrt_attach(const p_set_rt *rt, int i, vka_img *im, const vka
     }
     vka_img *sh = bcrt_shadow(rt->cview[i].format, bw, bh, nl, im->d.gob_order);
     if (!sh || !(sh->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) { VRED_ONCE("block-compressed render target: no shadow image of NVN format %#x: not drawn into", rt->cview[i].format); return VK_NULL_HANDLE; }
-    vka_tex_own(im, g_cb); vka_tex_own(sh, g_cb);
+    if (!vka_tex_own(im, g_cb) || !vka_tex_own(sh, g_cb)) return VK_NULL_HANDLE;
     VkImageView v = vka_view(sh, f->view, nl > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, nl, NULL);
     if (!v) return VK_NULL_HANDLE;
     vka_barrier(g_cb);
@@ -715,6 +716,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         const tex_t *t = rt->color[i]; if (!t) continue;
         vka_img *im = vka_tex_get(t, g_cb); vka_fmt f;
         if (!im || !vka_fmt_of(rt->has_cview[i] && rt->cview[i].set_format ? rt->cview[i].format : t->d.format, &f)) continue;
+        if (im->m.z == VKA_ZSHARE_LINEAR && !vka_tex_own(im, g_cb)) continue;   // the linear image has no attachment usage
         if (!(im->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) || f.kind >= 3) {
             uint32_t bw, bh, bnl; vka_img *sh = NULL; VkImageView bv = f.kind < 3 ? bcrt_attach(rt, i, im, &f, &bw, &bh, &bnl, &sh) : VK_NULL_HANDLE;
             if (bv) {   // a block-compressed texture drawn into through an uncompressed view: its shadow (bcrt_attach)
@@ -729,7 +731,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         uint32_t lv, l0, nl; rt_range(im, &rt->cview[i], rt->has_cview[i], &lv, &l0, &nl);
         if (lv >= im->levels || !nl) continue;
         if (samples && im->samples != samples) { VRED_ONCE("colour targets of different sample counts"); continue; }
-        vka_tex_own(im, g_cb);   // (a zero-shared image gets memory of its own before it is drawn into: no pass is open here)
+        if (!vka_tex_own(im, g_cb)) continue;
         VkImageView v = vka_view(im, f.view, nl > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, lv, 1, l0, nl, NULL);
         if (!v) continue;
         ca[i].imageView = v; R.cf[i] = f.view; R.ckind[i] = f.kind; samples = im->samples; fb_im[nfb] = im; fb_lv[nfb++] = lv; s_im[i] = im; s_lv[i] = lv; s_nl[i] = nl;
@@ -747,8 +749,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         vka_img *im = vka_tex_get(rt->depth, g_cb);
         if (im && im->f.kind >= 3 && (im->usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) && (!samples || im->samples == samples)) {
             uint32_t lv, l0, nl; rt_range(im, &rt->dview, rt->has_dview, &lv, &l0, &nl);
-            if (lv < im->levels && nl) vka_tex_own(im, g_cb);
-            VkImageView v = lv < im->levels && nl ? vka_view(im, im->f.vk, nl > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, im->aspect, lv, 1, l0, nl, NULL) : VK_NULL_HANDLE;
+            VkImageView v = lv < im->levels && nl && vka_tex_own(im, g_cb) ? vka_view(im, im->f.vk, nl > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, im->aspect, lv, 1, l0, nl, NULL) : VK_NULL_HANDLE;
             if (v) {
                 da = (VkRenderingAttachmentInfo){VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = v, .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
                 if (im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) { dp = &da; R.df = im->f.vk; }
@@ -1640,7 +1641,10 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
                 if (!v && !V.null_desc) { VRED_ONCE("an unbound image of shape %#x and no null descriptors: the draw is skipped", r[i].dim); g_skip_dev[VKS_FEATURE]++; return 0; }
             }
             if (r[i].desc == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER || r[i].desc == VK_DESCRIPTOR_TYPE_SAMPLER) {
-                s = r[i].sid > 0 ? vka_samp_id_rec(r[i].sid) : r[i].sid == VKA_SID_POOL_ZERO ? vka_samp_pool_zero() : VK_NULL_HANDLE;
+                int integer = r[i].desc == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
+                            && (r[i].dim & (DMSH_VK_DIM_SINT | DMSH_VK_DIM_UINT));
+                s = r[i].sid > 0 ? vka_samp_id_rec(r[i].sid, integer)
+                  : r[i].sid == VKA_SID_POOL_ZERO && !integer ? vka_samp_pool_zero() : VK_NULL_HANDLE;
                 if (!s) s = vka_samp_default();
             }
             *ii = (VkDescriptorImageInfo){s, v, lay};
@@ -1703,7 +1707,7 @@ static void tex_masks(vka_shader *const sh[VKA_NSTAGE], uint64_t tu[5], uint64_t
         }
         uint64_t mixed = (um & sm) | ((um | sm) & fm); um &= ~mixed; sm &= ~mixed;
         if (!(um | sm)) continue;
-        vka_texmod_key tk = {DMSH_VK_MOD_BASE, 0, 0, 0, 0, -1, um, sm};   // (the rewrite's check on the base module; the pipeline's own module is made in pstate_fill)
+        vka_texmod_key tk = {DMSH_VK_MOD_BASE, 0, 0, 0, 0, -1, um, sm, 0};   // (the rewrite's check on the base module; the pipeline's own module is made in pstate_fill)
         if (!vka_shader_tex_module(s, &tk)) continue;
         tu[rg] |= um; ts[rg] |= sm;
         for (int i = 0; i < g_wk.n[st]; i++) if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_IMG) && r[i].binding >= lo && r[i].binding < lo + 64 && ((um | sm) >> (r[i].binding - lo) & 1))
@@ -2031,9 +2035,23 @@ static void vin_bind_kept(const vka_dstate *d) {
 
 // The guest indices of an indexed draw as 32-bit values (the CPU's view): for primitives Vulkan has no topology for and 8-bit indices on a device without them
 static uint32_t *read_indices(uint64_t addr, int itype, uint32_t count) {
-    size_t isz = itype == 0 ? 1 : itype == 1 ? 2 : 4; uint8_t *raw = malloc(isz * count + 4); uint32_t *o = malloc(4 * (size_t)count + 4);
-    if (!raw || !o || !cpu_read(addr, raw, isz * count)) { free(raw); free(o); return NULL; }
-    for (uint32_t i = 0; i < count; i++) o[i] = isz == 1 ? raw[i] : isz == 2 ? ((uint16_t *)raw)[i] : ((uint32_t *)raw)[i];
+    size_t isz = itype == 0 ? 1 : itype == 1 ? 2 : 4;
+    uint32_t *o = malloc((size_t)count * sizeof *o + 4);
+    if (!o) return NULL;
+    if (isz == sizeof *o) {
+        if (cpu_read(addr, o, isz * count)) return o;
+        free(o);
+        return NULL;
+    }
+    void *raw = malloc(isz * count + 4);
+    if (!raw || !cpu_read(addr, raw, isz * count)) { free(raw); free(o); return NULL; }
+    if (isz == 1) {
+        const uint8_t *src = raw;
+        for (uint32_t i = 0; i < count; i++) o[i] = src[i];
+    } else {
+        const uint16_t *src = raw;
+        for (uint32_t i = 0; i < count; i++) o[i] = src[i];
+    }
     free(raw); return o;
 }
 
@@ -2834,6 +2852,10 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
                     if (rg >= 0 && rg < 5 && (k.tex_u[rg] | k.tex_s[rg])) { VRED_ONCE("mesh_prepass_cut: the prepass's pixel shader %016llx reads integer textures: its depth not drawn", (unsigned long long)g_fs_sub->key); return; } }
     k.topo = mesh ? 0 : (uint8_t)topo_class(topo);
     k.patch_cp = k.topo == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST ? (uint8_t)d->patch_size : 0;
+    if (k.patch_cp && d->bst[4]) {
+        k.tess_mode = (uint8_t)vka_tess_mode(vka_program_tess_decl(d->bst[4], 4),
+                                           vka_program_tess_decl(d->bst[3], 3));
+    }
     k.poly_mode = (uint8_t)(d->poly.mode == NVN_POLYGON_MODE_LINE && V.fill_lines ? VK_POLYGON_MODE_LINE : d->poly.mode == NVN_POLYGON_MODE_POINT && V.fill_lines ? VK_POLYGON_MODE_POINT : VK_POLYGON_MODE_FILL);
     k.depth_clamp = d->depth_clamp && V.depth_clamp; k.a2c = d->ms.a2c != 0;
     if (d->color.logic_op != NVN_LOGIC_OP_COPY && V.logic_op) { k.logic_en = 1; k.logic_op = (uint8_t)d->color.logic_op; }
@@ -3152,19 +3174,35 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     } else if (list_restart) {
         if (di->count <= 0) return;
         uint32_t count = (uint32_t)di->count;
-        uint32_t *indices = read_indices(di->ibuf, di->itype, count);
-        if (!indices) SKIPD(VKS_GUESTMEM, "triangle-list restart indices at %#llx are not readable: skipped", (unsigned long long)di->ibuf);
-        count = vka_tri_list_restart(indices, count, d->restart.index);
+        uint32_t max_index = di->itype == 0 ? UINT8_MAX : di->itype == 1 ? UINT16_MAX : UINT32_MAX;
+        uint32_t plain_count = vka_tri_list_plain_count(count, d->restart.index, max_index);
+        size_t width = di->itype == 0 ? 1 : di->itype == 1 ? 2 : 4;
+        VkBuffer ib;
+        VkDeviceSize io;
+        VkIndexType it = VK_INDEX_TYPE_UINT32;
+        if (plain_count && (width != 1 || V.idx8)
+            && addr_need(di->ibuf, width * (uint64_t)count, &ib, &io, "an index buffer") && io % width == 0) {
+            count = plain_count;
+            it = width == 1 ? VK_INDEX_TYPE_UINT8 : VK_INDEX_TYPE_UINT16;
+        } else {
+            uint32_t *indices = read_indices(di->ibuf, di->itype, count);
+            if (!indices) SKIPD(VKS_GUESTMEM, "triangle-list restart indices at %#llx are not readable: skipped", (unsigned long long)di->ibuf);
+            count = vka_tri_list_restart(indices, count, d->restart.index);
+            if (count) {
+                VkDeviceSize bytes = (VkDeviceSize)count * sizeof *indices;
+                vka_span scratch;
+                if (!vka_scratch(bytes, 4, &scratch)) { free(indices); return; }
+                memcpy(scratch.ptr, indices, bytes);
+                ib = scratch.buf; io = scratch.off;
+            }
+            free(indices);
+        }
         if (count) {
-            vka_span scratch;
-            if (!vka_scratch(sizeof(*indices) * (VkDeviceSize)count, 4, &scratch)) { free(indices); return; }
-            memcpy(scratch.ptr, indices, sizeof(*indices) * (size_t)count);
-            ib_bind(scratch.buf, scratch.off, VK_INDEX_TYPE_UINT32);
+            ib_bind(ib, io, it);
             if (tfc) vka_tf_begin(g_cb);
             PSQ(vk.vkCmdDrawIndexed(g_cb, count, inst, 0, di->base_vertex, binst));
             if (tfc) vka_tf_end(g_cb);
         }
-        free(indices);
     } else {
         VkBuffer ib; VkDeviceSize io; VkIndexType it = di->itype == 0 ? VK_INDEX_TYPE_UINT8 : di->itype == 1 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
         size_t isz = di->itype == 0 ? 1 : di->itype == 1 ? 2 : 4;
@@ -3718,6 +3756,13 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     if (!resolve(d->cprog, 5, &sh[5], &bad)) SKIP("dispatch skipped: no shader library");
     if (bad) { g_skipped++; SKIP_COUNT(bad); return; }   // (a missing compute shader: logged once per key by vka_shader.c miss_compute; resolved again when the layer grows)
     if (!sh[5]) SKIP("dispatch with no compute shader bound: skipped");
+    if (dp->ind && sh[5]->empty_compute) {
+        static _Atomic int logged;
+        if (!atomic_exchange(&logged, 1)) VLOG("indirect dispatch of empty compute shader %016llx elided", (unsigned long long)sh[5]->key);
+        vka_barrier(g_cb);
+        g_dispatches++;
+        return;
+    }
     if (VKA_ENV("DM_VK_SKIP_NDVE", 1) && vka_is_ndve_key(sh[5]->key)) {
         if (vka_nan_on()) vka_tex_watch_dispatch(sh[5]->key);
         vka_barrier(g_cb);

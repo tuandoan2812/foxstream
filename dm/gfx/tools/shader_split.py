@@ -9,6 +9,7 @@
 #       Control sections are shared between programs, so pairing goes by entry, never by finding code from a control; entries are recognized by a triple check of "control magic + code magic + consistent lengths".
 #   · Unity (UnityFS bundles and the serialized files under Data, read by unityfs.py): the Switch subprograms of each Shader object; the program code = a 0x60 header + one block per stage.
 #       The header is 4 i32 ×6 arrays indexed by NVN stage (0 vertex 1 pixel 2 geometry 3 hull 4 domain 5 compute): [0] unused (0 or a scratch size), [1] block offset (from +0x60, -1 = no such stage), [2] control length, [3] code length;
+#       Switch 2 Shader objects (platform 27) extend each array to nine slots and add a trailing word (0x94-byte header); the control and code headers identify each NVN2 stage.
 #       block = control section + code area. A program's vertex / pixel stages form a pair. The game's own serialized files (data.unity3d, unity default resources) carry no type trees and borrow the bundles' Shader type tree of the same hash (second pass),
 #       or take the layout unityfs.py has for that hash (KNOWN_TREES) when no bundle has one (Brain Memory Training Academy, Unity 2022.3: no bundles at all)
 #       Before 2019.3 (Cuphead, Unity 2017.4; found by armyja, GitHub pull request #2) a subprogram holds one stage: program code = a 0x10 header {?, ?, control length, code length} + control section
@@ -88,6 +89,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../../tools'))
 from typing import NoReturn
 from romfs import os, open, is_image, ArchiveReader, archive_reader, archive_reads, sequential_archive, unpack_from, mapped_blob
 import nup
+import sarc
+from sarc import zs_dict_id
 import tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../games')); import game as _game
 from profile_guess import glsl_sources
@@ -533,17 +536,40 @@ def ndve_shaders(d, label):
         st = nvn2_stage(ctl, code)
         if st is None or check(label, st, ctl, code): continue
         out.append((f'{label}#NDVE#NDSR@{c:#x}', st, ctl, code))
+    return out + roulibr_networks(d, label, 'NDVE', version=0x14)
+
+
+def roulibr_networks(d, label, tag, version=None):
+    """Read compute shaders with contiguous control sections and code from a Rouleau pack."""
+    out = []
     for m in re.finditer(re.escape(CTL_MAGIC), d):
         c = m.start()
-        if c + NVN2_KEY_CTL > len(d) or not nvn2_ctl(d[c:c + NVN2_KEY_CTL]) or struct.unpack_from('<I', d, c + 8)[0] != 0x14: continue
+        if c + NVN2_KEY_CTL > len(d) or not nvn2_ctl(d[c:c + NVN2_KEY_CTL]): continue
+        if version is not None and struct.unpack_from('<I', d, c + 8)[0] != version: continue
         rel, n = struct.unpack_from('<Q', d, c + 0x30)[0], struct.unpack_from('<I', d, c + 0x44)[0]
         if not rel or c + rel + n > len(d) or not n: continue
         if rel < 0x68: continue   # the section must reach its thread group and shared memory
         ctl, code = d[c:c + rel], d[c + rel:c + rel + n]
         st = nvn2_stage(ctl, code)
         if st is None or check(label, st, ctl, code): continue
-        out.append((f'{label}#NDVE@{c:#x}', st, ctl, code))
+        out.append((f'{label}#{tag}@{c:#x}', st, ctl, code))
     return out
+
+
+def roulibr_table(d):
+    """Recognize a bare Rouleau pack by checking its first network's table against its control sections."""
+    if len(d) < 0x20:
+        return False
+    count, one, table_size, _ = struct.unpack_from('<4I', d)
+    if one != 1 or not 0 < count <= 64 or table_size != 16 + 16 * count or table_size > len(d):
+        return False
+    for offset, ctl_size, code_size, reserved in struct.iter_unpack('<4I', d[16:table_size]):
+        if (reserved or offset & 3 or offset < table_size or ctl_size < 0x68 or not code_size
+                or offset + ctl_size + code_size > len(d) or not nvn2_ctl(d[offset:offset + NVN2_KEY_CTL])
+                or struct.unpack_from('<Q', d, offset + 0x30)[0] != ctl_size
+                or struct.unpack_from('<I', d, offset + 0x44)[0] != code_size):
+            return False
+    return True
 
 BAHS_VAR = {}   # BAHS entry label → the program variation it belongs to (bahs_variations; var_pairs pairs by it)
 def bahs_binary_records(d, region, taken):
@@ -1164,32 +1190,55 @@ def linkdata_shaders(path, rel, rng, out):
 
 KPKA = b'KPKA'
 KPKA_BLOCKS = 0x20         # header feature: a block table follows the entries
+KPKA_HASH_TABLE = 0x40    # header feature: a hash table before the optional block table
 KPKA_IN_BLOCKS = 0x1000000   # entry attribute: the entry's data is in the block table's blocks
 SDF_STAGES = ['vs', 'hs', 'ds', 'gs', 'ps', 'cs']   # an SDF entry's stage offsets, in BNSH order
+
+def kpka_header(f, path):
+    h = f.read(16)
+    if h[:4] != KPKA: return None
+    if len(h) != 16: red(f'{path}: truncated KPKA header')
+    ver, feat, n = struct.unpack_from('<BxHI', h, 4)
+    if ver != 4 or feat & ~(KPKA_BLOCKS | KPKA_HASH_TABLE): red(f'{path}: unsupported PAK version {ver} or features {feat:#x}')
+    return feat, n
+
 def kpka_entries(path):
     """Capcom's RE Engine PAK (Monster Hunter Rise: re_chunk_000.pak plus 16 .patch_NNN.pak, 19.6 GB): 'KPKA', u8 version 4, u8 minor version, u16 features, u32 count, u32 fingerprint,
     then count 0x30-byte entries {u64 path hash, u64 offset, u64 stored length, u64 length, u64 attributes, u64 checksum}. Monster Hunter Rise's PAKs are minor version 0 with no feature
     (its path hash is two u32 murmur hashes, lower- then upper-case path); PRAGMATA's (Switch 2) are minor version 2 with feature KPKA_BLOCKS (kpka_blocks).
+    Resident Evil Requiem patch PAKs also place a hash table between the entries and the block table.
     Attribute bits 0-3: 0 stored, 1 raw deflate, 2 zstd. → [(path hash, offset, stored length, length, attributes)]"""
     with open(path, 'rb') as f:
-        h = f.read(16)
-        if h[:4] != KPKA: return None
-        ver, feat, n = h[4], struct.unpack_from('<H', h, 6)[0], struct.unpack_from('<I', h, 8)[0]
-        if ver != 4 or feat & ~KPKA_BLOCKS: red(f'{path}: PAK version {ver}, features {feat:#x}: only version 4 with a plain entry table, or with a block table (0x20), is known')
-        t = f.read(0x30 * n)
+        header = kpka_header(f, path)
+        if header is None: return None
+        _, n = header
+        table_size = 0x30 * n
+        if table_size > os.path.getsize(path) - 16: red(f'{path}: truncated KPKA entry table')
+        t = f.read(table_size)
     return [e[:5] for e in struct.iter_unpack('<Qqqqqq', t)]
 
 @functools.lru_cache(maxsize=8)
 def kpka_blocks(path):
-    """The block table of a PAK with feature KPKA_BLOCKS (PRAGMATA's re_chunk_000.pak: 51,006 blocks, 3,288 of its 88,582 entries, the Wwise packs and movies), right after the entries:
+    """The block table of a PAK with feature KPKA_BLOCKS, after the entries and the optional hash table:
     u32 block length (0x80000), u32 block count, then one u64 per block, its stored length in bits 42-63 and its offset in the file in bits 0-41. A block whose stored length is the block length
     is stored, any other is one zstd frame of a whole block (the last block of an entry is padded). An entry with attribute KPKA_IN_BLOCKS starts at the block its offset field names, and its
     stored length is the sum of its blocks' stored lengths. → (block length, [(offset, stored length)]), or None"""
     with open(path, 'rb') as f:
-        h = f.read(16)
-        if h[:4] != KPKA or not struct.unpack_from('<H', h, 6)[0] & KPKA_BLOCKS: return None
-        f.seek(16 + 0x30 * struct.unpack_from('<I', h, 8)[0])
+        header = kpka_header(f, path)
+        if header is None: return None
+        feat, n = header
+        if not feat & KPKA_BLOCKS: return None
+        size = os.path.getsize(path)
+        offset = 16 + 0x30 * n
+        if feat & KPKA_HASH_TABLE:
+            if offset + 8 > size: red(f'{path}: truncated KPKA hash table header')
+            f.seek(offset)
+            count, _ = struct.unpack('<II', f.read(8))
+            offset += 8 + 16 * count
+        if offset + 8 > size: red(f'{path}: truncated KPKA block table header')
+        f.seek(offset)
         bl, nb = struct.unpack('<II', f.read(8))
+        if nb > (size - f.tell()) // 8: red(f'{path}: truncated KPKA block table')
         return bl, [(b & (1 << 42) - 1, b >> 42) for b in struct.unpack(f'<{nb}Q', f.read(8 * nb))]
 
 def kpka_block_data(d, e, blocks, head=None):
@@ -1352,6 +1401,98 @@ def pkz_shaders(path, rel, ents, out):
             else: red(f'/{rel}/{name}: compression {comp!r} is not known')
             if len(d) != usz: red(f'/{rel}/{name}: {len(d)} bytes decoded, the entry says {usz}')
             scan_blob(d, f'/{rel}/{name}', out)
+
+RPF6 = b'RPF6'
+
+def rpf_jobs(files, mains, parts=64):
+    """Every file of every Rockstar RPF6 archive in ranges of about equal stored length (Red Dead Redemption: 134 archives, 11 GB; its shaders are the .nvn effects in shaders.rpf, but no
+    file name is relied on). The entry and name tables are AES encrypted with a key in main (rpf6.py find_key): the first main that opens the first archive gives it.
+    → ([(path, rel, (RPF6, key, entries)), …], the RPF6 paths)"""
+    import rpf6
+    archives = []
+    for path, rel in files:
+        if path.lower().endswith('.rpf'):
+            info = rpf6.header(path)
+            if info is not None: archives.append((path, rel, info[2]))
+    if not archives: return [], set()
+    encrypted = next(((p, r) for p, r, enc in archives if enc), None)
+    key = None
+    if encrypted:
+        path, rel = encrypted
+        key = next((k for m in mains if (k := rpf6.find_key(m, path)) is not None), None)
+        if key is None: red(f'/{rel}: an encrypted RPF6 archive, and the supplied main modules do not open its entry table')
+    arcs = [(p, r, rpf6.Rpf(p, key).files) for p, r, _ in archives]
+    jobs, step = [], max(1, sum(e[2] for _, _, es in arcs for e in es) / parts)
+    for p, r, es in arcs:
+        cur, size = [], 0
+        for e in es:
+            cur.append(e); size += e[2]
+            if size >= step: jobs.append((p, r, (RPF6, key, tuple(cur)))); cur, size = [], 0
+        if cur: jobs.append((p, r, (RPF6, key, tuple(cur))))
+    return jobs, {p for p, _, _ in archives}
+
+def rpf_shaders(path, rel, key, ents, out):
+    """A range of RPF6 files (rpf_jobs), each zstd-decoded and scanned like a loose file"""
+    import rpf6
+    r = rpf6.Rpf.__new__(rpf6.Rpf); r.path, r.key = path, key   # the entries came with the job; only read() is needed
+    z = zstd_mod()
+    with open(path, 'rb') as f:
+        for e in ents: scan_blob(r.read(f, e, z), f'/{rel}/{e[0]}', out)
+
+def rgxd_shaders(d, label):
+    """A RAGE effect ('rgxd', Red Dead Redemption's .nvn files in shaders.rpf: 131 effects, 3,413 shaders, 2,089 vertex and 1,324 pixel): after the effect's parameter names, each shader is a
+    record {u32 length, u32 0x19866891 (GLSLC's magic), u32 code length, u32 control length}, then the code area, then the control section. The records are packed (not 4-aligned).
+    919 of the 3,413 control sections are 12·n bytes longer than their own length (control +0x20, n = 1…11); the extra bytes stay with the section (ctl_len keys on its own length).
+    The first word is not the record's own length (0x2df8 for a 0x500 + 0x880 shader); it is not needed to find the shaders"""
+    out, n = [], d.count(CTL_MAGIC)
+    for m in re.finditer(b'\x91\x68\x86\x19', d):
+        h = m.start() - 4
+        if h < 0 or h + 16 > len(d): continue
+        _, _, nk, nc = struct.unpack_from('<4I', d, h)
+        if h + 16 + nk + nc > len(d): continue
+        code, ctl = d[h + 16:h + 16 + nk], d[h + 16 + nk:h + 16 + nk + nc]
+        st = glslc_stage(ctl, code) if nvn2_ctl(ctl) or (ctl[:4] == CTL_MAGIC and len(ctl) >= 0x760) else None
+        if st and not check(label, st, ctl, code): out.append((f'{label}#RGXD@{h:#x}', st, ctl, code))
+    if len(out) != n: print(f'[RED] {label}: {n} control sections, {len(out)} shader records read; the rest are left out', flush=True)
+    return out
+
+def d11_pack_shaders(path, label, out):
+    """Double Eleven's resource pack (Red Dead Redemption's d11extra/langselect.pkdswitch, LEGO Harry Potter Collection's launcher_dll/launcher.pkdswitch): the data file holds the members one
+    after another, its index beside it (.pkiswitch) is u32 version 3, u32 0, u32 member count, then per member {u32 length, u32 stored length, u32 offset in the data file, u32 name hash}.
+    Stored length 0 marks an uncompressed (raw) member of `length` bytes at `offset` (LEGO Harry Potter's member 90 of 158: length 8, stored 0, off 0x885b87, member 91 at 0x885b8f); a non-zero
+    stored length differing from `length` is one zlib stream. Every member's decoded or raw bytes are scanned for shaders (whole GLSLC outputs in langselect members 4 and 5 and launcher
+    members 68, 69, 77 and 78; the other members are textures ('DFvN'), fonts ('BMF') and metadata)"""
+    stem, ext = os.path.splitext(path)
+    with open(stem + ext.replace('.pkd', '.pki', 1), 'rb') as f: idx = f.read()
+    with open(path, 'rb') as f: d = f.read()
+    if len(idx) < 12: red(f'{label}: the pack index is cut short ({len(idx)} bytes)')
+    ver, _, n = struct.unpack_from('<3I', idx)
+    if ver != 3: red(f'{label}: pack index version {ver}: only 3 is known')
+    if 12 + 16 * n > len(idx): red(f'{label}: the pack index lists {n} members but holds {(len(idx) - 12) // 16}')
+    ents = [struct.unpack_from('<4I', idx, 12 + 16 * k) for k in range(n)]
+    seen = {}
+    for k, (size, stored, off, h) in enumerate(ents):
+        if stored or size: seen.setdefault((off, size, stored), (k, h))
+    spans = sorted((off, off + (stored or size), size, stored, k, h) for (off, size, stored), (k, h) in seen.items())
+    end, end_k = -1, -1
+    for i, (off, stop, size, stored, k, h) in enumerate(spans):
+        if not stored:
+            if off < end: red(f'{label}: member {k} ({h:08x}) at {off:#x} overlaps member {end_k} ending at {end:#x}')
+            if i + 1 < len(spans) and stop > spans[i + 1][0]:
+                red(f'{label}: member {k} ({h:08x}) has stored length 0 and length {size}, overlapping member {spans[i + 1][4]} at {spans[i + 1][0]:#x}')
+        if stop > end: end, end_k = stop, k
+    for k, (size, stored, off, h) in enumerate(ents):
+        nbytes = stored or size
+        if off + nbytes > len(d): red(f'{label}: member {k} runs past the end of the data file')
+        m = d[off:off + nbytes]
+        if stored and stored != size:
+            try: m = zlib.decompress(m)
+            except zlib.error as e: red(f'{label}: member {k} ({h:08x}) is no zlib stream: {e}')
+            if len(m) != size: red(f'{label}: member {k} ({h:08x}) inflates to {len(m)} bytes, the index says {size}')
+        lb = f'{label}#{h:08x}'
+        found = []; scan_blob(m, lb, found)
+        if not found: found = glslc_shaders(m, lb, need=False)
+        out.extend(found)
 
 CPK = b'CPK '
 def cpk_jobs(files, parts=64, names=None):
@@ -2849,6 +2990,28 @@ def sumo_shaders(d, label):
         out.append(sumo_program(d, h, size, co, ko, cn, kn, f'{label}#NVNSH@{h:#x}', STAGES[stage]))
     return out
 
+def nvn_loose_spans(d):
+    """Header spans of a loose .nvn program file: 16-byte {control length, control offset, code length, code offset} naming non-overlapping NVN control and code areas."""
+    if len(d) < 0x14: return None
+    cn, co, kn, ko = struct.unpack_from('<4I', d)
+    if (cn < 0x760 or kn < 4 or co < 0x10 or ko < 0x10 or co + cn > len(d) or ko + kn > len(d)
+            or not (co + cn <= ko or ko + kn <= co)):
+        return None
+    if d[co:co + 4] != CTL_MAGIC or d[ko:ko + 4] not in (GFX_MAGIC, CS_MAGIC): return None
+    return cn, co, kn, ko
+
+def nvn_loose(d, label):
+    """A loose .nvn program file (Vengeance Hunters' RomFS files: textured_colored_vs.nvn and the *_fs.nvn beside it): a 16-byte header {control length, control offset, code length, code offset} names the control section and the code area that follow it."""
+    spans = nvn_loose_spans(d)
+    if spans is None: return []
+    cn, co, kn, ko = spans
+    ctl, code = d[co:co + cn], d[ko:ko + kn]
+    st = 'cs' if code[:4] == CS_MAGIC else sph_stage(code)
+    if st is None or check(label, st, ctl, code): return []
+    return [(f'{label}#NVN@{0:#x}', st, ctl, code)]
+
+VPAK = b'VPAK\x03\0\x01\0'
+
 def phyre_shaders(d, label):
     """Phyre's NVN code immediately precedes its control section, unaligned in RYHP effects; loose blobs also prefix their two lengths (FFX/X-2)."""
     out = []
@@ -3255,13 +3418,27 @@ def trinity_shaders(path, rel, packs, out):
 UE3_TAG = bytes.fromhex('c1832a9e')   # an Unreal package's tag; Unreal Engine 3 has a positive file version after it (u16, Batman: Arkham Knight 0x360), Unreal Engine 4 a negative legacy version (i32)
 def ue3_package(head): return head[:4] == UE3_TAG and len(head) >= 6 and 0 < struct.unpack_from('<H', head, 4)[0] < 0x8000
 
+UE3_LZ4_VERSION = (727, 78)
+UE3_LZ4_PACKAGE = UE3_TAG + struct.pack('<HH', *UE3_LZ4_VERSION)
+UE3_DNBC_CACHE = b'BMSG' + struct.pack('<II', *UE3_LZ4_VERSION)
+
+
+def ue3_wrapped(head):
+    if len(head) < 16 or head[:4] != UE3_TAG:
+        return False
+    block_size, stored, raw = struct.unpack_from('<III', head, 4)
+    return 0x1000 <= block_size <= 0x200000 and not (block_size & (block_size - 1)) and 0 < stored <= raw
+
+
 def ue3_body(d, label):
     """An Unreal Engine 3 package with its compressed chunks decoded: the summary, then chunks, each {tag, u32 block size, u32 compressed and raw size of the chunk, then per block a u32
     compressed and raw size} and the blocks (Batman: Arkham Knight: blocks of 0x20000 bytes, Oodle Mermaid, 8C 0A; a block stored whole has its two sizes equal). Zlib blocks are inflated here,
     the others go to the game's own decoder (oodle). Mortal Kombat 11 serializes the tag, sizes and block table as u64 instead of u32 (the tag's high word is zero).
     A package without chunks is returned as it is"""
-    i = d.find(UE3_TAG, 4)
+    import lz4.block
+    i = 0 if ue3_wrapped(d) else d.find(UE3_TAG, 4)
     if i < 0: return d
+    use_lz4 = d.startswith(UE3_LZ4_PACKAGE)
     out = [d[:i]]
     while i < len(d):
         if d[i:i + 4] != UE3_TAG or i + 16 > len(d):
@@ -3283,12 +3460,86 @@ def ue3_body(d, label):
             # CMF/FLG check bits. Smaller windows need not start with 0x78
             # (MK11's Tweakvars.xxx uses 0x28 0x15).
             is_zlib = len(blk) >= 2 and blk[0] & 0x0f == 8 and blk[0] >> 4 <= 7 and int.from_bytes(blk[:2], 'big') % 31 == 0
-            decoded = blk if c == u else zlib.decompress(blk) if is_zlib else oodle(blk, u)
+            if c == u:
+                decoded = blk
+            elif use_lz4:
+                decoded = lz4.block.decompress(blk, uncompressed_size=u)
+            elif i == 0 and k == 0:
+                # The wrapper hides the version. Require its package signature before choosing LZ4.
+                try:
+                    candidate = lz4.block.decompress(blk, uncompressed_size=u)
+                except lz4.block.LZ4BlockError:
+                    candidate = b''
+                if candidate.startswith(UE3_LZ4_PACKAGE):
+                    decoded = candidate
+                else:
+                    decoded = zlib.decompress(blk) if is_zlib else oodle(blk, u)
+            else:
+                decoded = zlib.decompress(blk) if is_zlib else oodle(blk, u)
+            if i == 0 and k == 0:
+                use_lz4 = decoded.startswith(UE3_LZ4_PACKAGE)
             if len(decoded) != u: red(f'{label}: chunk at {i:#x} block {k} decoded to {len(decoded)} bytes, expected {u}')
             out.append(decoded); o += c; raw += u
         if o - start != cs or raw != us: red(f'{label}: chunk at {i:#x} totals differ from its header')
         i = o
     return b''.join(out)
+
+def ue3_dnbc_lz4_starts(d, literal, start):
+    """Find tokens whose first literal run could start at the DNBC signature."""
+    at = literal - 1
+    if at < start: return
+    token = d[at]
+    if 0x40 <= token < 0xf0:
+        yield at, token >> 4
+    if token == 0xff: return   # a literal length extension must end below 255
+    count = 15 + token
+    for at in range(at - 1, start - 1, -1):
+        token = d[at]
+        if token < 0xf0 or count > 0x100000: break
+        yield at, count
+        if token != 0xff: break
+        count += 255
+
+
+def ue3_dnbc_shaders(d, label):
+    """UE3 727/78 stores one or more NVN programs in a size-prefixed LZ4 block.
+
+    The block starts with the DNBC literal. Each decoded v1 record holds code, control and reflection.
+    The end of reflection is the next record's start or the end of the block.
+    """
+    import lz4.block
+    out = []
+    end = 0
+    for match in re.finditer(b'DNBC', d):
+        literal = match.start()
+        if literal < end: continue
+        for at, count in ue3_dnbc_lz4_starts(d, literal, max(8, end)):
+            raw, stored = struct.unpack_from('<II', d, at - 8)
+            if not (literal - at + count <= stored <= raw <= 0x100000 and at + stored <= len(d)): continue
+            try: body = lz4.block.decompress(d[at:at + stored], uncompressed_size=raw)
+            except lz4.block.LZ4BlockError: continue
+            if len(body) == raw and body.startswith(b'DNBC\x01\0\0\0'): break
+        else:
+            continue
+        pos = 0
+        while pos < len(body):
+            where = f'{label}#UE3@{at:x}+{pos:x}'
+            if body[pos:pos + 8] != b'DNBC\x01\0\0\0': red(f'{where}: expected a DNBC v1 header')
+            nk, code_off, nc, ctl_off, nr, ref_off = field(body, '<6I', pos + 8, where)
+            if code_off != 0 or ctl_off != nk or ref_off != ctl_off + nc:
+                red(f'{where}: inconsistent DNBC shader ranges')
+            start = pos + 32
+            code = span(body, start + code_off, nk, where)
+            ctl = span(body, start + ctl_off, nc, where)
+            span(body, start + ref_off, nr, where)
+            stage = glslc_stage(ctl, code)
+            why = check(where, stage, ctl, code) if stage else 'unknown NVN stage'
+            if why: red(f'{where}: {why}')
+            out.append((where, stage, ctl, code))
+            pos = start + ref_off + nr
+        end = at + stored
+    return out
+
 
 def ue3_shaders(d, label):
     """Shader records of an Unreal Engine 3 game's shader caches (Batman: Arkham Knight: GlobalShaderCache-Switch.bin, 'BMSG', 1,847 shaders; CombinedShaderCache-Switch.xxx, a package holding
@@ -3296,6 +3547,8 @@ def ue3_shaders(d, label):
     then the code area, right followed by its control section. Found by the control section's magic, its code area length (+0x704) back to the code area's magic, and the two lengths in front.
     Mortal Kombat 11 stores control-first records: {u32 control size, u32 code size, u32 0, u32 control size}, then the control (with trailing compiler text/reflection) and the code area.
     The engine combines vertex and pixel shaders per draw, so they are paired as single-stage programs (separable_pairs)"""
+    if d.startswith((UE3_DNBC_CACHE, UE3_LZ4_PACKAGE)):
+        return ue3_dnbc_shaders(d, label)
     out = []
     for m in re.finditer(re.escape(CTL_MAGIC), d):
         c = m.start()
@@ -3464,14 +3717,41 @@ def ue_inline_shaders(d, label, out):
     first literals, which are the record's LSLG: the token (and its literal length bytes) right in front, the length before them, and a block that decodes to exactly the raw size after it.
     The engine combines vertex and pixel shaders per draw (separable_pairs)"""
     import zlib, lz4.block
-    def take(s, at):
+    emitted = set()
+    def take(s, at, *, probe=False, frequency=None):
+        rt_frequency = uepak.LSLG_RT_FREQUENCY.get(bytes(s[4:6])) if s[:4] == b'LSLG' else None
+        if rt_frequency is not None:
+            if frequency is not None and frequency != rt_frequency:
+                red(f'{label}: the shader record at {at:#x} has LSLG ray frequency {frequency}, expected {rt_frequency}')
+            if uepak.lslg_rt_records(s) is not None:
+                return True  # Vulkan's shader package contains raster and compute stages.
+            if probe: return False
+            red(f'{label}: the shader record at {at:#x} has invalid LSLG ray module ranges')
         rec = uepak.lslg(s)
-        if not rec: red(f'{label}: the shader record at {at:#x} is not an LSLG record of the known layout')
-        tag, ctl, code = rec; st = UE_TAG.get(tag)
-        if not st: red(f'{label}: the shader record at {at:#x} has stage tag {tag}')
-        why = check(label, st, ctl, code)
-        if why: red(f'{label}: shader at {at:#x} ({st}): {why}')
-        out.append((f'{label}#UE{at:x}', st, ctl, code))
+        if rec:
+            tag, ctl, code = rec
+            st = UE_TAG.get(tag)
+        else:
+            sage = uepak.sage_record(s) if s[:4] == b'LSLG' else None
+            if sage is None:
+                if probe: return False
+                red(f'{label}: the shader record at {at:#x} is not an LSLG record of the known layout')
+            _, ctl, code = sage
+            tag = s[4:6].decode('latin1')
+            st = nvn2_stage(ctl, code)
+        if not st or st != UE_TAG.get(tag):
+            if probe: return False
+            red(f'{label}: the shader record at {at:#x} has stage tag {tag} (control says {st})')
+        why = check(label, st, ctl, code) if code else 'empty code area'
+        if why:
+            if probe: return False
+            red(f'{label}: shader at {at:#x} ({st}): {why}')
+        if frequency is not None and uepak.FREQ.get(frequency) != st:
+            red(f'{label}: the shader record at {at:#x} is a {st} shader but has frequency {frequency}')
+        if at not in emitted:
+            out.append((f'{label}#UE{at:x}', st, bytes(ctl), bytes(code)))
+            emitted.add(at)
+        return True
     for m in ZLIB_HEAD.finditer(d):
         i = m.start(); n = int.from_bytes(d[i - 4:i], 'little') if i >= 4 else 0
         if not 2 <= n <= len(d) - i: continue
@@ -3481,7 +3761,7 @@ def ue_inline_shaders(d, label, out):
         if z.eof and not z.unused_data and s[:4] == b'LSLG': take(s, i)
     for m in re.finditer(b'LSLG', d):
         i = m.start(); n = int.from_bytes(d[i - 4:i], 'little') if i >= 4 else 0
-        if 2 <= n <= len(d) - i and uepak.lslg(d[i:i + n]): take(d[i:i + n], i); continue
+        if 2 <= n <= len(d) - i and take(d[i:i + n], i, probe=True): continue
         for j in range(i - 1, max(i - 6, 4) - 1, -1):   # an LZ4 block whose first literals start here: token at j, then (literal length 15 and up) its length bytes
             t, ext = d[j] >> 4, d[j + 1:i]
             if (t < 15 and ext) or (t == 15 and not (ext and ext[-1] < 0xff and all(x == 0xff for x in ext[:-1]))): continue
@@ -3499,14 +3779,15 @@ def ue_inline_shaders(d, label, out):
     def proved(row):
         at, n, raw, _ = row
         s = d[at:at + n] if n == raw else oodle_supposed(bytes(d[at:at + n]), raw)
-        if s is None or (n == raw and not (uepak.lslg(s) or uepak.sage_record(s))): return False
+        if s is None or (n == raw and not (uepak.lslg(s) or uepak.sage_record(s) or (s[:4] == b'LSLG' and s[4:6] in uepak.LSLG_RT_FREQUENCY and uepak.lslg_rt_records(s)))): return False
         first[at] = s
         return True
     for at, n, raw, f in uepak.shader_map_entries(d, proved):
         s = first.pop(at, None)
         if s is None: s = d[at:at + n] if n == raw else oodle(bytes(d[at:at + n]), raw)
         if s[:4] == b'LSLG':
-            if n != raw: take(s, at)   # one stored as it is, its length in front, the scan for LSLG above took already
+            # A stored record may already have been found by the loose scan. The table still supplies its frequency.
+            take(s, at, frequency=f)
             continue
         rec = uepak.sage_record(s)
         if not rec: red(f'{label}: the shader record at {at:#x} (frequency {f}) is not a record of the known layout')
@@ -3526,7 +3807,7 @@ def ue_inline_shaders(d, label, out):
             raw, stored = struct.unpack_from('<QI', d, at - 12)
             if not uepak.LSLG_MIN_SIZE <= raw <= 1 << 26 or not 8 <= stored < raw or stored > len(d) - at: continue
             decoded = oodle_supposed(d[at:at + stored], raw)
-            if decoded is not None and uepak.lslg(decoded): take(decoded, at)
+            if decoded is not None and decoded[:4] == b'LSLG': take(decoded, at, probe=True)
 
 
 def arh_entries(d):
@@ -3768,22 +4049,13 @@ def yaz0(s, label='Yaz0'):
     return bytes(out[:n])
 
 def sarc_members(d, label='SARC'):
-    """(name, bytes) of each member of a SARC: the header, SFAT (its entries), SFNT (the names), then the data, where every member lies. A member range outside the data
-    (one spanning the whole archive would be scanned as the archive again, without end) is a damaged archive"""
-    hl, bom, size, doff = field(d, '<HHII', 4, f'{label} SARC header')
-    n = field(d, '<H', hl + 6, f'{label} SFAT header')[0]
-    names = hl + 12 + 16 * n + 8
-    if not names <= doff <= len(d): red(f'{label}: SARC data at {doff:#x}, its {n} entries and the names end at {names:#x}, the archive at {len(d):#x}')
-    for i in range(n):
-        h, attr, s, e = struct.unpack_from('<IIII', d, hl + 12 + 16 * i)
-        if not s <= e <= len(d) - doff: red(f'{label}: SARC member {i} at {s:#x}..{e:#x} of the data lies outside its {len(d) - doff:#x} bytes')
-        if attr >> 24:   # up to the name's own NUL: splitting the rest of the archive per member was quadratic (Fire Emblem Fortune's Weave's Layout/Common.arc.zst: 6 minutes)
-            o = names + (attr & 0xffffff) * 4; z = d.find(b'\0', o)
-            nm = d[o:z if z >= 0 else len(d)].decode('utf-8', 'replace')
-        else: nm = f'#{i}'
-        yield nm, d[doff + s:doff + e]
+    try:
+        yield from sarc.members(d, label)
+    except ValueError as e:
+        red(str(e))
 
 NV_STAGES = ['vs', 'ps', 'gs', 'hs', 'ds', 'cs']   # NVN stage order
+UNITY_NVN2_HEADER = '<37i'
 COMMON, TREES = None, {}   # Unity common strings and borrowed type trees (given when the pool starts)
 ZDICTS, _ZD = {}, {}       # zstd dictionaries by ID (given when the pool starts) and their digested form in this process
 
@@ -3795,18 +4067,10 @@ def _pool_init(common, trees, zdicts={}, large_lock=None):
     COMMON, TREES, ZDICTS, LARGE_LOCK = common, trees, zdicts, large_lock
 
 def zs_dicts(romfs):
-    """Tears of the Kingdom compresses its RomFS files with zstd dictionaries (the frame header names one, ID 1 for the shader packages). They ship as Pack/ZsDic.pack.zs:
-    a SARC (itself plain zstd) of *.zsdic files, each a zstd dictionary (magic 0xEC30A437, then its ID). → {ID: dictionary}; {} without that file (Mario's .zs are plain zstd)"""
-    p = os.path.join(romfs, 'Pack/ZsDic.pack.zs')
-    if not os.path.exists(p): return {}
-    d = zstd_mod().decompress(open(p, 'rb').read())
-    return {struct.unpack_from('<I', m, 4)[0]: m for _, m in sarc_members(d, '/Pack/ZsDic.pack.zs') if m[:4] == bytes.fromhex('37a430ec')}
-
-def zs_dict_id(d):
-    """The zstd dictionary a frame names (0: none)"""
-    fhd = d[4] if len(d) > 5 and d[:4] == ZSTD_MAGIC else 0
-    n, o = (0, 1, 2, 4)[fhd & 3], 6 - (fhd >> 5 & 1)   # dictionary ID size; it follows the window descriptor, which single-segment frames omit
-    return int.from_bytes(d[o:o + n], 'little')
+    try:
+        return sarc.zs_dicts(romfs, zstd_mod)
+    except ValueError as e:
+        red(str(e))
 
 def unzs_dict(d, did, where):
     """zstd frames that name dictionary did, decompressed with it from ZDICTS"""
@@ -3903,9 +4167,19 @@ def unsized(d, where):
     print(f'[RED] {where}: a size-prefixed frame that did not open ({why}): the file is read as it is', flush=True)   # a container that stays closed holds its shaders unread
     return d
 
-def unity_program(code, where, stage=None):
+def unity_has_nvn2_header(code):
+    """Compute objects use renderer 29 for both NVN layouts. Inspect the declared stage offsets."""
+    start = struct.calcsize(UNITY_NVN2_HEADER)
+    if len(code) < start:
+        return False
+    header = struct.unpack_from(UNITY_NVN2_HEADER, code)
+    return any(off >= 0 and nvn2_ctl(code[start + off:start + off + NVN2_KEY_CTL])
+               for off, nctl in zip(header[9:18], header[18:27]) if nctl >= NVN2_KEY_CTL)
+
+
+def unity_program(code, where, stage=None, *, nvn2=False):
     """Unity's Switch program code → [(stage, control, code)]; stage = the subprogram's stage from m_ParsedForm, which only the pre-2019.3 layout needs"""
-    if len(code) >= 0x14 and code[0x10:0x14] == CTL_MAGIC:   # before 2019.3: 0x10 header + control section + code area, one stage
+    if not nvn2 and len(code) >= 0x14 and code[0x10:0x14] == CTL_MAGIC:   # before 2019.3: 0x10 header + control section + code area, one stage
         if stage is None: red(f'{where}: pre-2019.3 subprogram whose stage is not in m_ParsedForm')
         nctl, ncode = struct.unpack_from('<2i', code, 8); a = 0x10; end = a + nctl + ncode
         ctl, cd = code[a:a + nctl], code[a + nctl:end]
@@ -3913,12 +4187,24 @@ def unity_program(code, where, stage=None):
         if why: red(f'{where} {stage}: {why}')
         if end != len(code): red(f'{where}: program code is {len(code):#x} bytes, but control section + code area end at {end:#x}')
         return [(stage, ctl, cd)]
-    h = struct.unpack_from('<24i', code, 0); out = []; end = 0x60
-    for i, st in enumerate(NV_STAGES):
-        off, nctl, ncode = h[6 + i], h[12 + i], h[18 + i]
+    # Unity's Switch 2 records have nine slots in each array and a trailing header word. The offsets are relative to the end of that header.
+    count, header = (9, UNITY_NVN2_HEADER) if nvn2 else (6, '<24i')
+    h = field(code, header, 0, where)
+    start = end = struct.calcsize(header)
+    out = []
+    for i in range(count):
+        off, nctl, ncode = h[count + i], h[2 * count + i], h[3 * count + i]
         if off == -1: continue
-        a = 0x60 + off; ctl, cd = code[a:a + nctl], code[a + nctl:a + nctl + ncode]
-        why = check(where, st, ctl, cd) if a + nctl + ncode <= len(code) else 'block out of bounds'
+        a = start + off
+        if off < 0 or nctl < 0 or ncode < 0 or a + nctl + ncode > len(code):
+            red(f'{where}: stage {i} block out of bounds')
+        ctl, cd = code[a:a + nctl], code[a + nctl:a + nctl + ncode]
+        if nvn2:
+            st = nvn2_stage(ctl, cd) if nvn2_ctl(ctl) else None
+            if st is None: red(f'{where}: stage {i} has no valid NVN2 stage header')
+        else:
+            st = NV_STAGES[i]
+        why = check(where, st, ctl, cd)
         if why: red(f'{where} {st}: {why}')
         out.append((st, ctl, cd)); end = max(end, a + nctl + ncode)
     if end != len(code): red(f'{where}: program code is {len(code):#x} bytes, but the stage blocks end at {end:#x}')
@@ -3960,7 +4246,9 @@ def unity_compute(x, base, trees):
                         # a kernel variant with 0 bytes of code is no program (My Time at Sandrock's `shader` bundle: SkyboxCompute's CubemapFilteringSecondPassCS).
                         # unity_program raised on it, and the whole file went as unreadable, its 152 Shader objects with it
                         if not u['code']: empty.append(where); continue
-                        out.extend((where, st, ctl, cd) for st, ctl, cd in unity_program(u['code'], where, 'cs'))
+                        code = u['code']
+                        nvn2 = v.get('targetRenderer') == 29 and unity_has_nvn2_header(code)
+                        out.extend((where, st, ctl, cd) for st, ctl, cd in unity_program(code, where, 'cs', nvn2=nvn2))
         if empty: print(f'unity compute: {len(empty)} kernel variant(s) without code left out (first: {empty[0]})', flush=True)   # counted, not silent
     except unityfs.NoTree as e:
         if not TREES: raise
@@ -4018,9 +4306,9 @@ def unity_shaders(d, label, out, trees):
                 # code. Reading it raised, and the whole file went as unreadable. None was met in a game's files yet
                 code = unityfs.subprogram(sp)[4] if sp else b''
                 if not code: empty.append(where); continue
-                programs = unity_program(code, where, stages.get(k))
+                programs = unity_program(code, where, stages.get(k), nvn2=plat == 27)
                 out.extend((where, st, ctl, cd) for st, ctl, cd in programs)
-                if len(code) >= 0x14 and code[0x10:0x14] == CTL_MAGIC: legacy[plat, k] = programs[0]
+                if plat != 27 and len(code) >= 0x14 and code[0x10:0x14] == CTL_MAGIC: legacy[plat, k] = programs[0]
             pairs |= unity_pass_pairs(o, legacy)
         out.extend(unity_compute(x, f'{label}{":" + node if node else ""}', trees))
         out.extend(unity_text_glslc(x, f'{label}{":" + node if node else ""}'))
@@ -4252,7 +4540,7 @@ def scan_blob(d, label, out, depth=0, left=None):
         if left is None: n = NEST * sum(len(member) for _, member in members); left = ([n], [n])
         for nm, member in members: scan_blob(member, label + nm, out, depth + 1, left)
         return
-    if d[:4] in (b'HCPS', b'xbc1', b'DRSM', b'DMPA') or d[:8] == b'cmp\0zlib':
+    if d[:4] in (b'HCPS', b'xbc1', b'DRSM', b'DMPA', b'DMXM') or d[:8] == b'cmp\0zlib':
         monolith_shaders(d, label, out)
         return
     if d[:8] == PACX4:   # LZ4 chunks: as with Yaz0, the budget counts decoded bytes
@@ -4295,9 +4583,11 @@ def scan_blob(d, label, out, depth=0, left=None):
         for nm, m in bnd4_members(d, label): scan_blob(m, f'{label}/{nm}', out, depth + 1, left)
         return
     if d[:4] == CGSB: out.extend(cgsb_shaders(d, label)); return
+    if d[:4] == b'rgxd': out.extend(rgxd_shaders(d, label)); return
     if d[:4] == b'BAHS': out.extend(bahs_shaders(d, label)); return
     if d[:4] == b'NDSR': out.extend(ndsr_shaders(d, label)); return
     if d[:4] == b'NDVE': out.extend(ndve_shaders(d, label)); return
+    if roulibr_table(d): out.extend(roulibr_networks(d, label, 'ROULIBR')); return
     if shaders := sead_prim_shaders(d, label): out.extend(shaders); return
     if d[:len(TFXO)] == TFXO: out.extend(tfxo_shaders(d, label)); return
     if d[:4] == b'MSHD': out.extend(mshd_shaders(d, label)); return
@@ -4308,6 +4598,10 @@ def scan_blob(d, label, out, depth=0, left=None):
     if d[:4] in PG_STAGES and len(d) >= 0x18 and d[(o := struct.unpack_from('<I', d, 0xc)[0]):o + 4] == CTL_MAGIC: out.extend(pg_shader(d, label)); return
     if shaders := pg_sized_shader(d, label): out.extend(shaders); return
     if (shaders := viper_shader(d, label)) is not None: out.extend(shaders); return   # Star Fox's shader binaries
+    if shaders := nvn_loose(d, label): out.extend(shaders); return
+    if d[:8] == VPAK:
+        out.extend(phyre_shaders(d, label))
+        return
     if d[:4] == b'RYHP':
         if shaders := phyre_shaders(d, label): out.extend(shaders); return
         if shaders := glslc_shaders(d, label, need=False): out.extend(shaders); return
@@ -4354,7 +4648,7 @@ def pixel_input_cover(shaders):
         k = min(ins, key=lambda k: (-len(ins[k] & left), k)); cover.append(k); left -= ins[k]
     return cover
 
-SINGLE_STAGE = ('#NNDXDHSC', '#GLSLC@', '#VIPER', '#UE', '#MTSPK@', '#MGFX@', '#NLG', '#PGSO', '#RAW@', '#TFXO@', '#NEEDLE@', '#SNOWDROP@', '#PHYRE@', '#SUMO@', '#NVNSH@', '#NXSD@', '#SHDR#', '#NXSH@', '#SCIMITAR:', '#CGSB')   # sources whose every shader is a program of one stage: GLSLC outputs, Unreal's shader records, MT Framework's shader package (BNSH variations, Unity programs, MSHD and SDF pair theirs);
+SINGLE_STAGE = ('#NVN@', '#NNDXDHSC', '#GLSLC@', '#VIPER', '#UE', '#MTSPK@', '#MGFX@', '#NLG', '#PGSO', '#RAW@', '#TFXO@', '#NEEDLE@', '#SNOWDROP@', '#PHYRE@', '#SUMO@', '#NVNSH@', '#NXSD@', '#SHDR#', '#NXSH@', '#SCIMITAR:', '#CGSB')   # sources whose every shader is a program of one stage: GLSLC outputs, Unreal's shader records, MT Framework's shader package (BNSH variations, Unity programs, MSHD and SDF pair theirs);
 # Unreal Engine 3's shader caches (ue3_shaders, '#UE3@'); MonoGame's effects, whose passes may name no vertex shader and keep the one bound (Celeste: 10 of its 13 effects draw through SpriteBatch's vertex shader, which is in main); Next Level Games'
 # archives (Luigi's Mansion 3 makes 5,317 programs of one stage each at boot); PlatinumGames' shader objects (Bayonetta 3: one stage each, pg_shader); control sections loose in main
 # (Advance Wars 1+2: Re-Boot Camp's Bink shaders, raw_shaders), which no file pairs; YEBIS's effect file (tfxo_shaders); and Sumo's Ninty_NX descriptors and NVNsh records, one stage
@@ -4552,12 +4846,20 @@ def iter_ue_shaders(d, label, decode=None):
             if decode is None: red(f'{label}: shader {i} is still compressed (an archive the NSP script has not decoded)')
             try: s = uepak.lz4_record(s, raw)
             except uepak.NotLz4: s = decode(s, raw)
+        rt_frequency = uepak.LSLG_RT_FREQUENCY.get(bytes(s[4:6])) if s[:4] == b'LSLG' else None
+        if rt_frequency is not None:
+            if fr != rt_frequency or uepak.lslg_rt_records(s) is None:
+                red(f'{label}: shader {i} has invalid LSLG ray module ranges or frequency {fr}')
+            continue
         rec = uepak.lslg(s)
         if not rec:
             sage = uepak.sage_record(s)
             if not sage: red(f'{label}: shader {i} is neither an LSLG record nor an NVN2 one')
             _, ctl, code = sage; st = nvn2_stage(ctl, code)
-            if st not in {0: ('vs',), 1: ('ms',), 2: ('ts',), 3: ('ps',), 4: ('gs',), 5: ('cs',)}.get(fr, ()): red(f'{label}: shader {i} is a {st} shader but has frequency {fr}')
+            # Tagged Sage also occurs in UE4, where hull and domain occupy frequencies 1 and 2.
+            expected = UE_TAG.get(s[4:6].decode('latin1')) if s[:4] == b'LSLG' else None
+            frequencies = (uepak.FREQ if expected else {0: 'vs', 1: 'ms', 2: 'ts', 3: 'ps', 4: 'gs', 5: 'cs'})
+            if st != frequencies.get(fr) or (expected and st != expected): red(f'{label}: shader {i} is a {st} shader but has frequency {fr}')
             why = check(label, st, ctl, code)
             if why: red(f'{label}: shader {i} ({st}): {why}')
             yield f'{label}#UE{i}', st, bytes(ctl), bytes(code)
@@ -4789,6 +5091,21 @@ def shadercache_nx(d, label, need=True):
     if not out and need: red(f'{label}: {ver} version, {count} blocks, no NVN record')
     return out
 
+def idcl_shaders(path, rel, found):
+    """Read IDCL renderer resources, leaving unrelated payloads unopened."""
+    from idcl import shader_entries
+
+    with archive_reader(path) as archive:
+        for name, offset, stored, decoded in shader_entries(archive, path):
+            label = f'/{rel}#{name}@{offset:#x}'
+            data = archive.read(offset, stored)
+            if stored != decoded:
+                data = oodle(data, decoded)
+            if len(data) != decoded:
+                red(f'{label}: IDCL shader payload length does not match its directory')
+            glslc_shaders(data, label, sink=found)
+
+
 def scan_file_in(args):
     path, rel = args[:2]
     stem, ext = os.path.splitext(path)
@@ -4806,7 +5123,28 @@ def scan_file_in(args):
             found = nxsd_shaders(f.read(), '/' + rel)
             return rel, uniq_keys(found), var_pairs(found), {}
     if ext in ('.data', '.patch', '.debug', '.nxpc') and os.path.exists(stem + '.dict'): return rel, {}, set(), {}   # read through its Next Level Games index (nlg_shaders)
+    if ext.lower() == '.drp' and head[:4] != DRP:
+        from drp4 import shader_members
+
+        found = Shaders()
+        with open(path, 'rb') as f:
+            for name, data in shader_members(f):
+                found.extend(glslc_shaders(data, f'/{rel}#{name}'))
+        if found:
+            return rel, uniq_keys(found), var_pairs(found), {}
     with open(path, 'rb') as f: head = f.read(16)
+    if len(args) == 2:
+        if ext == '.utoc' and head[:16] == uepak.TOC_MAGIC:
+            return rel, {}, set(), {}
+        if ext == '.ucas' and (os.path.exists(stem + '.utoc') or os.path.exists(re.sub(r'_s[0-9]+$', '', stem) + '.utoc')):
+            return rel, {}, set(), {}
+        if ext == '.pak':
+            try:
+                with open(path, 'rb') as f: uepak.footer(f)
+            except (OSError, ValueError, struct.error):
+                pass
+            else:
+                return rel, {}, set(), {}
     found = Shaders(); trees = {}
     if len(args) > 2 and args[2][0] == FALCOM_PKA:
         if args[2][1] is None: red(args[2][2])
@@ -4818,6 +5156,11 @@ def scan_file_in(args):
     if head[:4] == NLG_DICT:
         nlg_shaders(path, '/' + rel, found)
         return rel, uniq_keys(found), var_pairs(found), trees
+    if path.endswith(('.pkdswitch', '.pkdounce')):
+        stem, ext = os.path.splitext(path)
+        if os.path.exists(stem + ext.replace('.pkd', '.pki', 1)):
+            d11_pack_shaders(path, '/' + rel, found)
+            return rel, uniq_keys(found), var_pairs(found), trees
     if head[:8] in (IDRK, PDRK):
         idrk_shaders(path, '/' + rel, found)
         return rel, uniq_keys(found), var_pairs(found), trees
@@ -4842,6 +5185,10 @@ def scan_file_in(args):
     if len(args) > 2 and args[2][0] == ANVIL_FORGE:   # files of a Ubisoft Anvil / Scimitar forge (forge_jobs)
         if args[2][1] is None: red(args[2][2])
         forge_shaders(path, rel, args[2][1], args[2][2], found)
+        return rel, uniq_keys(found), var_pairs(found), trees
+    if len(args) > 2 and head[:4] == RPF6:
+        _, key, entries = args[2]
+        rpf_shaders(path, rel, key, entries, found)
         return rel, uniq_keys(found), var_pairs(found), trees
     if len(args) > 2 and head[:4] == PKZL:   # entries of a PlatinumGames PKZ (pkz_jobs)
         pkz_shaders(path, rel, args[2], found)
@@ -4902,7 +5249,10 @@ def scan_file_in(args):
     if head[:4] == SPKG or head[:4] == b'\0\0\1\0' and path.endswith('.gz'):   # Three Houses' loose shader packages and chunked zlib files (kt_shaders)
         kt_shaders(open(path, 'rb').read(), '/' + rel, found)
         return rel, uniq_keys(found), var_pairs(found), trees
-    if head[:4] == b'BMSG' or ue3_package(head):   # an Unreal Engine 3 global shader cache or package (ue3_body, ue3_shaders)
+    if head[:8] == b'IDCL\x0c\0\0\0':
+        idcl_shaders(path, rel, found)
+        return rel, uniq_keys(found), var_pairs(found), trees
+    if head[:4] == b'BMSG' or ue3_package(head) or ue3_wrapped(head):   # an Unreal Engine 3 global shader cache or package (ue3_body, ue3_shaders)
         with open(path, 'rb') as f: d = f.read()
         if d[:4] == UE3_TAG:
             d = ue3_body(d, '/' + rel)
@@ -5063,10 +5413,10 @@ def scan_whole_data(path, rel, head, found, trees, d):
     # packages (.wimdo) keep plain HCPS programs beside the model (18 of
     # Xenoblade DE's, the only copy of 14 shaders its Switch 2 Edition's
     # prologue draws with).
-    if d[:4] in (b'HCPS', b'xbc1', b'DRSM', b'DMPA') or d[:8] in (b'cmp\0zlib', DBX):
+    if d[:4] in (b'HCPS', b'xbc1', b'DRSM', b'DMPA', b'DMXM') or d[:8] in (b'cmp\0zlib', DBX):
         scan_blob(d, '/' + rel, found)
         return rel, uniq_keys(found), var_pairs(found), trees
-    if d[:4] == b'RYHP' or d[8:12] == GFX_MAGIC:
+    if d[:8] == VPAK or d[:4] == b'RYHP' or d[8:12] == GFX_MAGIC:
         found += phyre_shaders(d, '/' + rel)
         if not found and d[:4] == b'RYHP': found += glslc_shaders(d, '/' + rel, need=False)
         return rel, uniq_keys(found), var_pairs(found), trees
@@ -5505,6 +5855,7 @@ def split_main():
         found = []; scan_blob(img, 'main' + ('@' + tag if tag else ''), found)
         found += glslc_shaders(img, 'main' + ('@' + tag if tag else ''), need=False)
         found += tfxo_streams(img, 'main' + ('@' + tag if tag else ''))   # YEBIS's effect file, a zlib stream in main (Pokémon Sword)
+        if b'rgxd' in img: found += rgxd_shaders(img, 'main' + ('@' + tag if tag else ''))
         found += retro_main_forms(img, 'main' + ('@' + tag if tag else ''))   # Retro's startup material archive, LZSS in main (Donkey Kong Country: Tropical Freeze)
         found += raw_shaders(img, 'main' + ('@' + tag if tag else ''), {c[:struct.unpack_from('<I', c, 0x20)[0]] for _, _, c, _ in found})   # compared at their own length, as raw_shaders reads them
         main_shaders = Shaders()
@@ -5743,8 +6094,10 @@ def scan_jobs(files, want=None, mains=(), nros=()):
     big += falcom_jobs
     mv_jobs, mvgls = mvgl_jobs(by_head)   # Media.Vision's MVGL archives (Digimon Story Time Stranger's wide MDB1; Cyber Sleuth's legacy MDB1)
     tt_jobs, tts = ttdat_jobs(by_head)
+    rp_jobs, rpfs = rpf_jobs(by_head, reversed(mains))
+    big += rp_jobs
     big += pak_jobs + tr_jobs + ue_jobs + bd_jobs + arc_jobs + pz_jobs + ck_jobs + mv_jobs + cr_jobs + zp_jobs + ah_jobs + fb_jobs + fg_jobs + pd_jobs + tt_jobs
-    files = [(p, r) for p, r in files if not linkdata_jobs(p, r) and p not in paks and p not in trp and p not in uep and p not in bdts and p not in arcs and p not in pkzs and p not in cpks and p not in mvgls and p not in tts and p not in cras and p not in zips and p not in arhs and p not in fbs and p not in forges and p not in pdats and p not in falcom_paths]
+    files = [(p, r) for p, r in files if not linkdata_jobs(p, r) and p not in paks and p not in trp and p not in uep and p not in bdts and p not in arcs and p not in pkzs and p not in cpks and p not in mvgls and p not in tts and p not in cras and p not in zips and p not in arhs and p not in fbs and p not in forges and p not in pdats and p not in falcom_paths and p not in rpfs]
     if want is not None: big, files = [j for j in big if j[1] in want], [f for f in files if f[1] in want]
     return big, files
 

@@ -87,11 +87,13 @@ HOST_BINDING = [
        'why': "the callback reads sead's PerspectiveProjection fields and nn::ui2d's DrawInfo matrix through five gates at verified addresses in each build",
        'blocked': 'the aspect stores and the projection getter calls could be found by function fingerprint'})
       for build, version in (('d00e4f399e411d0613aa8d26b1c02fef', '1.8.0'), ('f5d2aabbe31e639e38132f8d23aa5e3d', '1.9.0'))],
-    ('', '', '76a489f3bd3642fa5e18bd83d32c98ba', {'what': 'Pokopia camera aspect hooks in main v2.0.1', 'now': 'build',
-     'goal': 'game', 'purpose': 'rendering',
-     'checked': 'main 76a489f3bd3642fa5e18bd83d32c98ba (Fold 7 observation, 2026-11-11)',
-     'why': 'camera layout/offsets are specific to this exact game build',
-     'blocked': 'future game builds require exact offset and original-word validation'}),
+    *[('', '', build, {'what': f'Pokopia camera aspect hooks in main {version}', 'now': 'build',
+       'goal': 'game', 'purpose': 'rendering',
+       'checked': checked,
+       'why': 'camera layout/offsets, the 4:3 fitw branch and its cave, and the T95 return address are specific to each game build (pkp_aspect.c PKP_BUILDS)',
+       'blocked': 'future game builds require exact offset and original-word validation'})
+      for build, version, checked in (('76a489f3bd3642fa5e18bd83d32c98ba', 'v2.0.1', 'main 76a489f3bd3642fa5e18bd83d32c98ba (Fold 7 observation, 2026-11-11)'),
+                                      ('24b7f2793553d9d274609fdd0db4b90f', 'v3.0.0', 'main 24b7f2793553d9d274609fdd0db4b90f (places ported by surrounding code, original words checked, 2026-12-11)'))],
     ('k_locks', 'Unity', '', {'what': "Unity's Application.targetFrameRate at a fixed address", 'now': 'build', 'goal': 'engine', 'purpose': 'frame rate',
      'why': 'an IL2CPP player registers the setter by its icall name, so the field can be found in any Unity game; whether to raise it stays the profile\'s'}),
     ('k_locks', 'RE Engine', '', {'what': "RE Engine's frame limit at a fixed pointer", 'now': 'build', 'goal': 'engine', 'purpose': 'frame rate',
@@ -155,6 +157,8 @@ SWITCH_BINDING = [
      'why': "a game with graphics_scale rows whose start is not Phone 1080p keeps that start as its default (Mario Tennis Fever: console scale 1, 2048x1152), so adding the rows changes no player's picture"}),
     ('android_window', '', {'what': "the Android launcher's default Game resolution", 'now': 'game', 'goal': 'host', 'purpose': 'frame rate',
      'why': "a workaround while the game's upscaler is too slow on Adreno with Turnip at 1080p: the faster upscaler makes it unneeded"}),
+    ('res_choice', '', {'what': "the Game resolution choices a res_levels game offers and what each gives", 'now': 'game', 'goal': 'game', 'purpose': 'rendering',
+     'why': "a cap only lowers the game's own level lists, so which of the launcher's sizes give the same result follows from the game's levels and the mode the host reports"}),
     ('mem_fileback', '', {'what': 'shader-code pools not file-backed by default', 'now': 'game', 'goal': 'host', 'purpose': 'frame rate',
      'why': "a game that makes and finalizes shader-code pools all the time reads each back from flash at its placement (DRAGON BALL FighterZ: 10-34 ms frames); a host that kept short-lived pools anonymous by their lifetime would need no key"}),
     ('pool_giveback', '', {'what': "finalized pools given back on a worker thread", 'now': 'game', 'goal': 'host', 'purpose': 'frame rate',
@@ -446,10 +450,13 @@ def page():
             for i, r in enumerate(rules):
                 if 'calls' in r:   # anchored: its sites on the reviewed builds
                     got = [frame_step_sites(r['stub'], others=r.get('others', ()), found=f) for f in r['reviewed']]
-                    n_fs += (len(got[0][0]) + sum(map(len, got[0][2].values()))) * (i == 0); caps_a = got[0][3]
+                    n_fs += (len(got[0][0]) + sum(map(len, got[0][2].values()))) * (i == 0); caps_a = sorted({cap for variant in got for cap in variant[3]})
                     def _fmt_anchored(g):
                         head = ', '.join(f'`+{off:#x}`' for off, _ in g[0]) + ' in it'
-                        tail = '; '.join(f'{label}: ' + ', '.join(f'`+{off:#x}`' for off, _ in sites) for label, sites in g[2].items() if sites)
+                        tail = '; '.join(
+                            f'{label}' + (' from the anchor' if any(off < 0 for off, _ in sites) else '') + ': '
+                            + ', '.join(f'`{off:+#x}`' for off, _ in sites) for label, sites in g[2].items() if sites
+                        )
                         return f'{head} ({tail})' if tail else head
                     shown = list(dict.fromkeys(_fmt_anchored(g) for g in got))
                     lines.append(f'- **anchored frame step** (`{module}` of builds without FRAME_STEP): {r["name"]}: the one function that calls `{r["calls"]}`, its sites checked in each build\'s code; '

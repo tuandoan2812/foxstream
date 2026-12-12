@@ -26,6 +26,8 @@ final class Profile {
     String delta = "";   // the shader delta manifest's "from" rows: "version=shaders to translate", ',' between them (ShaderLibs.toTranslate)
     String stamp = "";   // its "stamp" rows: "version:old SHA-256:new SHA-256", ';' between them (ShaderLibs.restamp)
     String resolution = "";   // what Game resolution sets (build.gradle resolutionOf): "window", "scale:<choice>=<scale>/<console|handheld>,…" or "" (nothing: not offered)
+    private String scaleLabels = "";   // optional graphics_scale label overrides, keyed by the saved choice
+    private String windowChoices = "";   // game.tsv res_choice rows (build.gradle windowChoicesOf): "<choice>=<largest size>|<same choice>|…", ',' between them; "" offers every size
     String gpuTs = "submission";   // game.tsv gpu_timestamps (build.gradle gpuTsOf): "segment" or "submission", what the host does without DM_NVN_GPU_TS (Game settings › GPU timing)
     String window = "";   // game.tsv android_window (build.gradle windowOf): the default Game resolution when the player chose none (Prefs.gameWindow), "" for the main screen's
     boolean vegetationDetail;
@@ -277,14 +279,54 @@ final class Profile {
     }
 
     /**
-     * A choice's label for this game: Prefs' name, plus the size the game really draws when its graphics_scale rows have no row of that size
-     * ("Phone 540p (960x540) · draws 1280x720 here"), so a choice that falls back to another does not look like it did nothing
+     * A choice's label for this game: the selected row's override, or Prefs' name with a size hint when the choice falls back to another row.
      */
     String windowLabel(String choice, String name) {
+        String[] row = windowChoiceRow(choice);
+        if (row != null) return row[0].equals("original") ? Words.s("game_res_up_to_own", "Up to %1$s (dynamic, the game's own)", row[1])
+                : Words.s("game_res_up_to", "Up to %1$s (dynamic)", row[1]);
         String r = scalePick(choice);
-        if (r == null || r.startsWith(choice + "=")) return name;
+        if (r == null) return name;
         String c = r.substring(0, r.indexOf('='));
-        return size(c) == null ? name : name + " \u00b7 draws " + c + " here";
+        for (String label : scaleLabels.split(",")) {
+            if (!label.startsWith(c + "=")) continue;
+            String value = label.substring(c.length() + 1);
+            String mode = modeName(r.endsWith("/console") ? 0 : 1);
+            if (value.equals("mode")) return mode;
+            int[] dimensions = size(value);
+            if (dimensions != null) return mode + " (" + dimensions[1] + "p)";
+        }
+        if (c.equals(choice)) return name;
+        return size(c) == null ? name : Words.s("game_res_draws_here", "%1$s \u00b7 draws %2$s here", name, c);
+    }
+
+    /**
+     * The Game resolution choices this game offers, in the lists' order: its res_choice rows' (a res_levels game, whose cap only lowers the game's own level lists, so that
+     * several sizes give one result), else all of the launcher's (all)
+     */
+    String[] windowChoices(String[] all) {
+        if (windowChoices.isEmpty()) return all;
+        List<String> out = new ArrayList<>();
+        for (String r : windowChoices.split(",")) { int eq = r.indexOf('='); if (eq > 0) out.add(r.substring(0, eq)); }
+        return out.isEmpty() ? all : out.toArray(new String[0]);
+    }
+
+    /** The offered choice a stored Game resolution value gives (a res_choice row that names it as giving the same), else the value itself */
+    String windowChoice(String v) {
+        String[] row = windowChoiceRow(v);
+        return row == null ? v : row[0];
+    }
+
+    /** {choice, largest size} of the res_choice row that offers v or names it as giving the same; null without one */
+    private String[] windowChoiceRow(String v) {
+        if (v == null || windowChoices.isEmpty()) return null;
+        for (String r : windowChoices.split(",")) {
+            int eq = r.indexOf('=');
+            if (eq <= 0) continue;
+            String[] f = r.substring(eq + 1).split("\\|");
+            if (r.substring(0, eq).equals(v) || java.util.Arrays.asList(f).subList(1, f.length).contains(v)) return new String[] {r.substring(0, eq), f[0]};
+        }
+        return null;
     }
 
     static String modeName(int k) { return k == 0 ? Words.s("game_docked", "Docked") : Words.s("game_handheld", "Handheld"); }
@@ -313,7 +355,7 @@ final class Profile {
     /** A two-choice form's label (k: 0 docked, 1 handheld): "Docked (1152p)" for a console row of 2048x1152, "Handheld (1080p)" for a handheld row of 1920x1080; null without the form */
     String modeLabel(int k) {
         String[] m = modes();
-        return m == null ? null : modeName(k) + " (" + size(m[k])[1] + "p)";
+        return m == null ? null : windowLabel(m[k], modeName(k) + " (" + size(m[k])[1] + "p)");
     }
 
     /**
@@ -833,6 +875,14 @@ final class Profile {
             p.delta = c.length > 7 ? c[7] : "";
             p.stamp = c.length > 8 ? c[8] : "";
             p.resolution = c.length > 9 ? c[9] : "";
+            int labelStart = p.resolution.indexOf(';');
+            if (p.resolution.startsWith("scale:") && labelStart >= 0) {
+                p.scaleLabels = p.resolution.substring(labelStart + 1);
+                p.resolution = p.resolution.substring(0, labelStart);
+            } else if (p.resolution.startsWith("window;")) {
+                p.windowChoices = p.resolution.substring(labelStart + 1);
+                p.resolution = "window";
+            }
             p.romfsChecks = c.length > 10 ? c[10] : "";
             if (c.length > 11 && !c[11].isEmpty()) p.gpuTs = c[11];
             p.window = c.length > 12 ? c[12] : "";

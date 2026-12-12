@@ -93,6 +93,17 @@ public final class LauncherJvmTest {
         Profile win = Profile.parse("040074A01BF12000\tD\t0\tx\t\t\t\t\t\twindow").get(0);
         check(win.hasResolution() && win.resolutionEnv("1280x720").equals(List.of("DM_WINDOW_SIZE=1280x720"))
                 && win.resolutionEnv("original").equals(List.of("DM_WINDOW_SIZE=original")), "window_fn: DM_WINDOW_SIZE as before: " + win.resolutionEnv("original"));
+        String[] all = {"original", "2560x1440", "1920x1080", "1600x900", "1280x720", "960x540", "848x480"};
+        check(win.windowChoices(all) == all && win.windowChoice("1920x1080").equals("1920x1080") && win.windowLabel("1600x900", "n").equals("n"), "no res_choice rows: every size, as before");
+        // a res_levels game with res_choice rows (Pokopia): its choices only, each labelled by what it gives; a stored size a row names as the same shows as that row
+        Profile lv = Profile.parse("0400A3A01EE4C000\tP\t0\tx\t\t\t\t\t\twindow;original=1728x972|2560x1440|1920x1080,1600x900=1600x900,1280x720=1280x720,960x540=960x540|848x480").get(0);
+        check(lv.hasResolution() && lv.resolutionEnv("1280x720").equals(List.of("DM_WINDOW_SIZE=1280x720")) && lv.resolutionEnv("1920x1080").equals(List.of("DM_WINDOW_SIZE=1920x1080")),
+                "res_choice: DM_WINDOW_SIZE as stored: " + lv.resolutionEnv("1920x1080"));
+        check(java.util.Arrays.equals(lv.windowChoices(all), new String[] {"original", "1600x900", "1280x720", "960x540"}), "res_choice: the four that differ: " + java.util.Arrays.toString(lv.windowChoices(all)));
+        check(lv.windowChoice("1920x1080").equals("original") && lv.windowChoice("2560x1440").equals("original") && lv.windowChoice("848x480").equals("960x540")
+                && lv.windowChoice("1280x720").equals("1280x720"), "res_choice: a stored size shows as the row that gives it: " + lv.windowChoice("848x480"));
+        check(lv.windowLabel("1920x1080", "n").equals("Up to 1728x972 (dynamic, the game's own)") && lv.windowLabel("1600x900", "n").equals("Up to 1600x900 (dynamic)"),
+                "res_choice labels: " + lv.windowLabel("1920x1080", "n"));
         Profile sc = Profile.parse("0400C3F00006E000\tM\t0\tx\t\t\t\t\t\tscale:1920x1080=0/handheld,1280x720=2/handheld").get(0);
         check(sc.hasResolution() && sc.resolutionEnv("1920x1080").equals(List.of("DM_GRAPHICS_SCALE=0", "DM_OPMODE=0"))
                 && sc.resolutionEnv("1280x720").equals(List.of("DM_GRAPHICS_SCALE=2", "DM_OPMODE=0")), "graphics_scale rows: " + sc.resolutionEnv("1280x720"));
@@ -106,13 +117,22 @@ public final class LauncherJvmTest {
         check(sc4.resolutionEnv("2560x1440").equals(List.of("DM_GRAPHICS_SCALE=1", "DM_OPMODE=1")) && sc4.resolutionEnv("original").equals(List.of("DM_GRAPHICS_SCALE=1", "DM_OPMODE=1"))
                 && sc4.resolutionEnv("960x540").equals(List.of("DM_GRAPHICS_SCALE=2", "DM_OPMODE=0")), "four rows: " + sc4.resolutionEnv("960x540"));
         check(Profile.parse("0400C3F00006E000\tM\t0\tx\t\t\t\t\t\tscale:original=1/console").get(0).resolutionEnv("original").equals(List.of("DM_GRAPHICS_SCALE=1", "DM_OPMODE=1")), "console");
+        Profile kartLabels = Profile.parse("0400C3F00006E000\tM\t0\tx\t\t\t\t\t\tscale:2560x1440=1/console,1920x1080=0/handheld,1280x720=2/handheld;2560x1440=mode").get(0);
+        check(kartLabels.windowLabel("2560x1440", "Phone 1440p").equals("Docked")
+                && kartLabels.resolutionEnv("2560x1440").equals(List.of("DM_GRAPHICS_SCALE=1", "DM_OPMODE=1"))
+                && kartLabels.windowLabel("960x540", "Phone 540p").equals("Phone 540p \u00b7 draws 1280x720 here"), "Kart label and fallback");
+        Profile fast = Profile.parse("040041E0212AE000\tF\t0\tx\t\t\t\t\t\tscale:1920x1080=1/console,1280x720=0/handheld;1280x720=mode").get(0);
+        check(fast.modeLabel(0).equals("Docked (1080p)") && fast.modeLabel(1).equals("Handheld")
+                && fast.modes()[1].equals("1280x720") && fast.modeOf("1280x720") == 1
+                && java.util.Arrays.equals(fast.resolutionLive("1280x720"), new int[] {0, 0, 0, 0}), "Fast Fusion label preserves its saved handheld mode");
         // While the game runs (the in-game panel, Native.graphicsModeSet): the same row as {scale, mode}; Original without a row {-1, -1}, the game's own; none for window games
         check(sc.resolutionLive() && java.util.Arrays.equals(sc.resolutionLive("1280x720"), new int[] {2, 0, 0, 0}) && java.util.Arrays.equals(sc.resolutionLive("2560x1440"), new int[] {0, 0, 0, 0})
                 && java.util.Arrays.equals(sc.resolutionLive("848x480"), new int[] {2, 0, 0, 0}) && java.util.Arrays.equals(sc.resolutionLive("original"), new int[] {-1, -1, 0, 0}),
                 "live graphics_scale rows: " + java.util.Arrays.toString(sc.resolutionLive("original")));
         check(java.util.Arrays.equals(sc4.resolutionLive("original"), new int[] {1, 1, 0, 0}) && java.util.Arrays.equals(sc4.resolutionLive("1920x1080"), new int[] {0, 0, 0, 0}), "live, four rows");
         // A row whose scale and mode a larger row also has: a size the scales do not give, passed as DM_GRAPHICS_SIZE for the game's size gate (Mario Tennis Fever's 960x540)
-        Profile mtf = Profile.parse("0400D4201C6EA000\tT\t0\tx\t\t\t\t\t\tscale:original=1/console,2560x1440=1/console,1920x1080=0/handheld,1280x720=2/handheld,960x540=2/handheld").get(0);
+        Profile mtf = Profile.parse("0400D4201C6EA000\tT\t0\tx\t\t\t\t\t\tscale:original=1/console,2560x1440=1/console,1920x1080=0/handheld,1280x720=2/handheld,960x540=2/handheld;2560x1440=2048x1152").get(0);
+        check(mtf.windowLabel("2560x1440", "Phone 1440p").equals("Docked (1152p)"), "Tennis uses its measured docked size");
         check(mtf.resolutionEnv("960x540").equals(List.of("DM_GRAPHICS_SCALE=2", "DM_OPMODE=0", "DM_GRAPHICS_SIZE=960x540"))
                 && mtf.resolutionEnv("848x480").equals(List.of("DM_GRAPHICS_SCALE=2", "DM_OPMODE=0", "DM_GRAPHICS_SIZE=960x540")), "540p's size: " + mtf.resolutionEnv("960x540"));
         check(mtf.resolutionEnv("1280x720").equals(List.of("DM_GRAPHICS_SCALE=2", "DM_OPMODE=0")) && mtf.resolutionEnv("2560x1440").equals(List.of("DM_GRAPHICS_SCALE=1", "DM_OPMODE=1"))

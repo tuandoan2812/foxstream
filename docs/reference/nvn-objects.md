@@ -722,6 +722,13 @@ Games read this count as a position in their own command memory and size their h
 
 ## NVN entry points
 
+### Comparing texture views
+
+- **Symptom:** scene loads repeatedly log `[RED] NVN unimplemented function called: nvnTextureViewCompare`.
+- **Cause:** the generic unimplemented handler returns false for every pair of views, including identical views.
+- **Fix:** compare the initialized view state, including the flags that distinguish an explicit property from one inherited from the texture. Ignore the reserved bytes.
+- **Found on:** [Kirby Air Riders](../../dm/games/040077201BE50000/README.md#found-on-this-game).
+
 ### Sampler builder queries leave renderer state unread
 
 - **Symptom:** `[RED] NVN unimplemented function called: nvnSamplerBuilderGetLodBias`, `nvnSamplerBuilderGetCompare`, `nvnSamplerBuilderGetBorderColor`, `nvnSamplerBuilderGetMaxAnisotropy` or `nvnSamplerBuilderGetReductionFilter` during renderer setup.
@@ -936,3 +943,10 @@ Games read this count as a position in their own command memory and size their h
 - **Cause:** the Vulkan replay leaves primitive restart disabled on list topologies. Passing the NVN list unchanged treats the marker and incomplete runs as ordinary indices.
 - **Fix:** for direct triangle lists, compact complete triangles into a scratch index buffer and reset the grouping at each NVN restart index. Keep the draw's base vertex, base instance and instance count.
 - **Found on:** NVN restart-separated triangle lists, covered by a synthetic index stream with consecutive markers and incomplete runs. Upstream PR #2665 documents the Metal case.
+
+### A refused descriptor pool overwrites another pool
+
+- **Symptom:** An invalid registration or a pool without a host range can reuse another pool's descriptors.
+- **Cause:** Initialization used to succeed after range allocation failed. Registration added the guest ID without checking the pool size.
+- **Fix:** Give refused pools zero slots, validate all four registration entry points, and bound the allocator by the host table sizes. A base-zero texture pool can use all 2^20 slots.
+- **Found on:** Upstream nxnative's [Pokémon FireRed report](https://github.com/seedds/nxnative/commit/3af95f598), where a game ignored the unsuccessful pool initialization.

@@ -494,12 +494,14 @@ def header_one(g):
             sys.exit(f"{g.id}: drs_ctl takes <main build ID (32 hex)> <parameter object probe> <pick> <budget load> <preset flag> (offsets): {r}")
         drs.append('{' + q(r[0]) + ', ' + ', '.join(r[1:]) + '}')
     # Game resolution by the Switch 2 graphics scale (the Android launcher, build.gradle resolutionOf; the host reads DM_GRAPHICS_SCALE and DM_OPMODE, nothing is generated):
-    # <the launcher's choice: WxH or original> <scale 0|1|2> <console|handheld>, for a game that sizes its scenes by the scale rather than its window
+    # <the launcher's choice: WxH or original> <scale 0|1|2> <console|handheld> [display label: mode or WxH]
     if g.get('graphics_scale', ''):
         seen = set()
         for r in g.values('graphics_scale'):
-            if len(r) != 3 or not re.fullmatch(r'\d{1,5}x\d{1,5}|original', r[0]) or r[1] not in ('0', '1', '2') or r[2] not in ('console', 'handheld') or r[0] in seen:
-                sys.exit(f'{g.id}: graphics_scale takes <WxH | original> <scale 0|1|2> <console | handheld>, one row per choice: {r}')
+            if (len(r) not in (3, 4) or not re.fullmatch(r'\d{1,5}x\d{1,5}|original', r[0]) or r[1] not in ('0', '1', '2')
+                    or r[2] not in ('console', 'handheld') or r[0] in seen
+                    or (len(r) == 4 and not re.fullmatch(r'mode|[1-9]\d{0,4}x[1-9]\d{0,4}', r[3]))):
+                sys.exit(f'{g.id}: graphics_scale takes <WxH | original> <scale 0|1|2> <console | handheld> [mode | WxH], one row per choice: {r}')
             seen.add(r[0])
         if wfn: sys.exit(f'{g.id}: graphics_scale and window_fn are two levers for one setting: keep one')
     # Dynamic resolution level lists, one row per main build: <main build ID> <size table offset> <levels> <list offset>:<length>... (loader.c levels_apply): for a game
@@ -517,6 +519,18 @@ def header_one(g):
             ls += [('0', 0)] * (12 - len(ls))
             rlv.append('{' + q(r[0]) + f', {r[1]}, {n}, {len(r) - 3}, ' + '{' + ', '.join(f'{{{o}, {ln}}}' for o, ln in ls) + '}}')
         if g.get('graphics_scale', ''): sys.exit(f'{g.id}: graphics_scale and res_levels are two levers for one setting: keep one')
+    # The Game resolution choices a res_levels game offers (build.gradle resolutionOf, Profile.windowChoices): <choice> <the largest size it gives, WxH> [<another choice that gives
+    # the same>...], in the launcher's order. A cap only lowers the game's own level lists, so several of the launcher's sizes give one result; each of Prefs.WINDOWS is named once
+    rch = g.values('res_choice') if g.get('res_choice', '') else []
+    if rch:
+        if not rlv: sys.exit(f'{g.id}: res_choice names what a res_levels cap gives: the profile has no res_levels row')
+        wins = ('original', '2560x1440', '1920x1080', '1600x900', '1280x720', '960x540', '848x480')
+        named = [x for r in rch for x in [r[0]] + r[2:]]
+        for r in rch:
+            if len(r) < 2 or r[0] not in wins or not re.fullmatch(r'\d{3,4}x\d{3,4}', r[1]) or not all(x in wins for x in r[2:]):
+                sys.exit(f'{g.id}: res_choice takes <choice> <largest size WxH> [<choice that gives the same>...], each choice one of {", ".join(wins)}: {r}')
+        if sorted(named) != sorted(wins): sys.exit(f'{g.id}: res_choice rows must name each of {", ".join(wins)} once: {named}')
+        if g.get('android_window', '') and g.get('android_window') not in [r[0] for r in rch]: sys.exit(f'{g.id}: android_window must be one of the res_choice choices')
     # Render configurations the host rewrites (hle_render.c; README.md render_cfg): one row per main build, <main build ID> <slot table offset> <slots> <slot stride> <output field>
     # <render field> <the game's own OWxOH/RWxRH per slot, comma-separated> original=<WxH> max_render=<WxH> min=<output height>; with one render_quality row,
     # quality=<boost|normal>:<level> performance=<boost|normal>:<level> (the performance mode and the smallest largest-buffer level of each graphics quality)
@@ -835,8 +849,9 @@ def seed_header(g):   # vk_prewarm_seed.h: the seed's bytes and compute keys for
 
 def write_if_changed(out, text):   # written only when it changes: make runs this every time (the profile folder can change under the same GAME), and an unchanged header must not rebuild the host
     out = Path(out); out.parent.mkdir(parents=True, exist_ok=True)
-    if not (out.exists() and out.read_text() == text):
-        tmp = out.with_name(out.name + '.tmp'); tmp.write_text(text); tmp.replace(out)
+    data = text.encode('utf-8')
+    if not (out.exists() and out.read_bytes() == data):
+        tmp = out.with_name(out.name + '.tmp'); tmp.write_bytes(data); tmp.replace(out)
 
 
 if __name__ == '__main__':
