@@ -2402,3 +2402,10 @@ The opcode fixtures exercise these forms and check the emitted SPIR-V.
 - **Cause:** Cache loading retains the payloads of every finished job. The split also accumulates all worker results before choosing one entry per shader key.
 - **Fix:** Keep checkpoint locations in the cache index, read their payloads on demand, and merge ordered results as they arrive. Limit how many worker batches can be in flight.
 - **Found on:** Large shader splits on 8 GB Android devices, documented in [Peanuts Native #2461](https://github.com/igawa6/peanuts-native/pull/2461).
+
+### An NDVE movie pack with two NDSR sections
+
+- **Symptom:** An NVN2 menu movie preview is black because the movie enhancement dispatch lacks its shader.
+- **Cause:** The NDVE header can advertise an NX-format NDSR section before the Ounce NDSR section and the Rouleau networks.
+- **Fix:** When both sections are present, validate their boundaries and scan each at its own base. Scan the networks within the range given by the header.
+- **Found on:** [Mario Kart 8 Deluxe 4.0.1](../../dm/games/0400152000022000/README.md).

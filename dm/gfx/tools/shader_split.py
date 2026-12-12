@@ -525,6 +525,18 @@ def ndve_shaders(d, label):
     table in the header (at +0x28): records as in agl's pack (ndsr_shaders: control offset, control length << 4 | type, code offset, code length / 16 << 8 | type; offsets from the 'NDSR'),
     but among other records of other sizes, so the table is read word by word for records that point at an NVN2 control section and whose code length matches the section's +0x44"""
     if d[:4] != b'NDVE': return []
+    if len(d) >= 0x18:
+        version, nx_size, ounce_size, net_size, count = struct.unpack_from('<5I', d, 4)
+        nx = 0x18 + 8 * count
+        ounce = nx + nx_size
+        nets = ounce + ounce_size
+        end = nets + net_size
+        # The legacy-compatible variant advertises an extra NX-format pack before the existing Ounce pack.
+        if (version == 0x0ff00005 and nx_size >= 0x20 and ounce_size >= 0x20 and end <= len(d)
+                and d[nx:nx + 4] == b'NDSR' and d[ounce:ounce + 4] == b'NDSR'):
+            return (ndsr_shaders(d[nx:ounce], label + '#NDVE#NX')
+                    + ndsr_shaders(d[ounce:nets], label + '#NDVE#Ounce')
+                    + roulibr_networks(d[nets:end], label, 'NDVE'))
     out = []
     t = d.find(b'NDSR', 0, 0x100)
     for o in range(t + 4 if t >= 0 else len(d), min(len(d) - 16, t + 0x1000) if t >= 0 else 0, 4):
