@@ -167,7 +167,7 @@ jobs:
             fi
           fi
 
-          SYNC_ARGS+=(--enable-from "$START_HEAD" --sync-games --sync-chain)
+          SYNC_ARGS+=(--enable-from "$START_HEAD" --sync-games --sync-chain --self-test)
           python3 scripts/foxstream_sync.py "${SYNC_ARGS[@]}"
 
           if [ -n "$(git status --porcelain)" ]; then
@@ -175,7 +175,7 @@ jobs:
             git commit -m "foxstream: auto-sync TDnative + harvest clean game profiles & tables"
           fi
 
-          # 5. Tự động kiểm thử toàn diện trước khi đẩy lên nhánh chính
+          # 5. Kiểm tra xác nhận lần cuối trước khi đẩy lên nhánh chính
           python3 -m unittest \
             dm/tools/tests/test_android_games.py \
             dm/tools/tests/test_android_readiness.py \
