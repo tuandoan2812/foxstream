@@ -1,0 +1,198 @@
+name: FoxStream - Build APK & Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Nhánh cần build (ví dụ: android hoặc nhánh PR port/...)"
+        required: true
+        default: "android"
+        type: string
+      game_scope:
+        description: "Phạm vi game trong APK (switch2_fast build mất ~4 phút, all build đủ 112+ game)"
+        required: true
+        default: "switch2_fast"
+        type: choice
+        options:
+          - switch2_fast
+          - custom
+          - all
+      extra_games:
+        description: "Thêm Title ID 16 ký tự hex (cách nhau dấu phẩy, dùng cho switch2_fast hoặc custom)"
+        required: false
+        default: ""
+        type: string
+      release_version:
+        description: "Phiên bản phát hành (VD: 0.1.0 hoặc 0.1.0-preview). ĐỂ TRỐNG nếu chỉ muốn build APK Test"
+        required: false
+        default: ""
+        type: string
+      release_kind:
+        description: "Loại bản cập nhật cho In-App Updater"
+        required: true
+        default: "major"
+        type: choice
+        options:
+          - major
+          - hotfix
+          - critical
+          - preview
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+
+      - name: Install Linux packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zsh ninja-build cmake ccache curl git unzip perl libdigest-sha-perl
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install Python packages
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install lz4 "capstone>=5,<6" fonttools "zbic==1.0.1.post1"
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Setup Android SDK & NDK 28.2.13676358
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-36" \
+            "build-tools;35.0.0" \
+            "cmake;3.22.1" \
+            "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Cache ccache & Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ccache
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: foxstream-ccache-${{ runner.os }}-${{ inputs.game_scope }}-${{ github.sha }}
+          restore-keys: |
+            foxstream-ccache-${{ runner.os }}-${{ inputs.game_scope }}-
+            foxstream-ccache-${{ runner.os }}-
+
+      - name: Cache On-Device Stage (/tmp/foxstage)
+        id: cache-stage
+        uses: actions/cache@v4
+        with:
+          path: /tmp/foxstage/stage
+          key: foxstage-v1-${{ hashFiles('android/ondevice/**', 'dm/third_party/zstd-zbic/**', 'dm/gfx/tools/cra_unscramble.c', 'dm/gfx/tools/yaz0.c', 'dm/gfx/tools/dmsh_xlate_android/build_spirv_tools.sh') }}
+
+      - name: Prepare Online Dependencies (Mbed TLS & nghttp2)
+        run: python3 scripts/fetch_online_deps.py
+
+      - name: Build or Refresh On-Device Packer Stage
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.cache-stage.outputs.cache-hit }}" != "true" ]; then
+            echo "=== Building full /tmp/foxstage/stage ==="
+            zsh android/ondevice/build.sh /tmp/foxstage all
+          else
+            echo "=== Stage cache hit! Checking libdmsh_xlate.so freshness ==="
+            if ! python3 dm/gfx/tools/xlate_tree.py --check-lib /tmp/foxstage/stage/lib/libdmsh_xlate.so; then
+              echo "=== Rebuilding libdmsh_xlate.so for updated translator tree ==="
+              zsh dm/gfx/tools/dmsh_xlate_android/build.sh /tmp/foxstage/xlate lib
+              cp /tmp/foxstage/xlate/lib/libdmsh_xlate.so /tmp/foxstage/stage/lib/
+              python3 dm/gfx/tools/xlate_tree.py --check-lib /tmp/foxstage/stage/lib/libdmsh_xlate.so
+            fi
+          fi
+          rm -rf dm/gfx/tools/dmsh_xlate_android/obj
+
+      - name: Build FoxStream APK
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          CCACHE_MAXSIZE: "3G"
+          SCOPE: ${{ inputs.game_scope }}
+          EXTRA_GAMES: ${{ inputs.extra_games }}
+          REL_VER: ${{ inputs.release_version }}
+          REL_KIND: ${{ inputs.release_kind }}
+          SIGN_B64: ${{ secrets.NX_SIGN_STORE_BASE64 }}
+          NX_SIGN_ALIAS: ${{ secrets.NX_SIGN_ALIAS }}
+          NX_SIGN_PASS: ${{ secrets.NX_SIGN_PASS }}
+        run: |
+          set -euo pipefail
+          GRADLE_ARGS=("-PnxPackStage=/tmp/foxstage/stage")
+          GAMES_ARG=$(python3 scripts/foxstream_sync.py --print-games "$SCOPE" --extra-games "$EXTRA_GAMES")
+          GRADLE_ARGS+=("-PnxGames=$GAMES_ARG")
+
+          if [ -n "$REL_VER" ]; then
+            if [ -z "$SIGN_B64" ] || [ -z "$NX_SIGN_ALIAS" ] || [ -z "$NX_SIGN_PASS" ]; then
+              echo "::error::Để xuất bản Release chính thức, bạn cần nhập đủ 3 Secrets: NX_SIGN_STORE_BASE64, NX_SIGN_ALIAS, NX_SIGN_PASS."
+              exit 1
+            fi
+            echo "$SIGN_B64" | tr -d ' \n\r' | base64 -d > /tmp/foxstream-release.jks
+            export NX_SIGN_STORE="/tmp/foxstream-release.jks"
+            VCODE=$((1000 + GITHUB_RUN_NUMBER))
+            GRADLE_ARGS+=(
+              "-PnxLive=true"
+              "-PnxVersion=$REL_VER"
+              "-PnxVersionCode=$VCODE"
+              "-PnxReleaseKind=$REL_KIND"
+            )
+          fi
+
+          chmod +x android/app/gradlew
+          (cd android/app && ./gradlew "${GRADLE_ARGS[@]}" apk)
+          rm -f /tmp/foxstream-release.jks
+          ls -lh android/app/out/*.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: foxstream-apk-${{ github.run_number }}
+          path: android/app/out/*.apk
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: ${{ inputs.release_version != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REL_VER: ${{ inputs.release_version }}
+          REL_KIND: ${{ inputs.release_kind }}
+          BUILD_REF: ${{ inputs.ref }}
+          GAME_SCOPE: ${{ inputs.game_scope }}
+        run: |
+          set -euo pipefail
+          TAG="v${REL_VER#v}"
+          NOTES_FILE=$(mktemp)
+          printf "## FoxStream %s\nCài đè trực tiếp lên bản FoxStream cũ (giữ nguyên toàn bộ save, pack và cài đặt).\n\n- Nhánh nguồn: \`%s\` (\`%s\`)\n- Phạm vi game: \`%s\`\n\nUpdate type: %s\n" \
+            "$TAG" "$BUILD_REF" "$GITHUB_SHA" "$GAME_SCOPE" "$REL_KIND" > "$NOTES_FILE"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" android/app/out/*.apk --clobber
+          else
+            gh release create "$TAG" android/app/out/*.apk \
+              --prerelease \
+              --title "FoxStream $TAG" \
+              --notes-file "$NOTES_FILE"
+          fi

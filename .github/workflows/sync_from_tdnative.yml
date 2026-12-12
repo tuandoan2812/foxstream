@@ -1,0 +1,128 @@
+name: FoxStream - Sync from TDnative
+
+on:
+  workflow_dispatch:
+    inputs:
+      sync_mode:
+        description: "Chế độ kéo từ kho sạch tuandoan2812/TDnative"
+        required: true
+        default: "pull_request"
+        type: choice
+        options:
+          - initial_base
+          - pull_request
+          - cherry_pick
+      commits:
+        description: "Mã commit SHA bên TDnative (chỉ điền khi chọn cherry_pick)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync-tdnative:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout foxstream (android)
+        uses: actions/checkout@v4
+        with:
+          ref: android
+          fetch-depth: 0
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Sync from tuandoan2812/TDnative & Rebrand FoxStream
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SYNC_MODE: ${{ inputs.sync_mode }}
+          COMMITS_INPUT: ${{ inputs.commits }}
+        run: |
+          set -euo pipefail
+          git config user.name "foxstream-bot"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          git remote add tdnative https://github.com/tuandoan2812/TDnative.git
+          git fetch tdnative android
+
+          BASE_SHA=$(git rev-parse HEAD)
+          BRANCH_NAME="sync/tdnative-${GITHUB_RUN_NUMBER}"
+
+          if [ "$SYNC_MODE" != "initial_base" ]; then
+            git checkout -b "$BRANCH_NAME"
+          fi
+
+          if [ "$SYNC_MODE" = "cherry_pick" ]; then
+            if [ -z "$COMMITS_INPUT" ]; then
+              echo "::error::Bạn đã chọn cherry_pick nhưng chưa nhập mã commit từ TDnative."
+              exit 1
+            fi
+            for SHA in $(echo "$COMMITS_INPUT" | tr ',' ' ' | xargs); do
+              git cherry-pick -x "$SHA"
+            done
+          else
+            if ! git merge tdnative/android --no-edit; then
+              CONFLICTS=$(git diff --name-only --diff-filter=U)
+              REMAINING=""
+              for F in $CONFLICTS; do
+                case "$F" in
+                  .github/workflows/sync_banana.yml)
+                    git rm -f "$F"
+                    ;;
+                  android/app/build.gradle|android/app/src/main/java/dev/nxnative/android/Updater.java)
+                    git checkout --theirs -- "$F"
+                    git add "$F"
+                    ;;
+                  *)
+                    REMAINING="$REMAINING $F"
+                    ;;
+                esac
+              done
+              if [ -n "$REMAINING" ]; then
+                echo "::error::Xung đột ở các file sau cần xem lại:$REMAINING"
+                git status --short
+                exit 1
+              fi
+              git commit --no-edit
+            fi
+          fi
+
+          if [ -f .github/workflows/sync_banana.yml ]; then
+            git rm -f .github/workflows/sync_banana.yml
+          fi
+
+          python3 scripts/foxstream_sync.py --rebrand --enable-from "$BASE_SHA" --sync-games --sync-chain
+
+          if [ -n "$(git status --porcelain)" ]; then
+            git add -A
+            git commit -m "foxstream: apply FoxStream branding and sync tables"
+          fi
+
+          python3 -m unittest dm/tools/tests/test_android_games.py dm/tools/tests/test_android_update.py
+
+          if [ "$SYNC_MODE" = "initial_base" ]; then
+            git push origin android
+          else
+            git push -u origin "$BRANCH_NAME"
+            gh pr create \
+              --base android \
+              --head "$BRANCH_NAME" \
+              --title "sync(TDnative): cập nhật từ kho sạch tuandoan2812/TDnative (#${GITHUB_RUN_NUMBER})" \
+              --body "Đồng bộ từ kho lưu trữ sạch **tuandoan2812/TDnative** (chế độ: \`$SYNC_MODE\`)."
+          fi

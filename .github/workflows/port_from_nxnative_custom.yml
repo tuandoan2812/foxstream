@@ -1,0 +1,132 @@
+name: FoxStream - Port from nxnative_custom
+
+on:
+  workflow_dispatch:
+    inputs:
+      commits:
+        description: "Mã commit SHA bên tuandoan2812/nxnative_custom (cách nhau dấu phẩy/khoảng trắng, từ cũ đến mới)"
+        required: true
+        type: string
+      drop_apple_conflicts:
+        description: "Tự động bỏ qua xung đột ở file chỉ dành cho macOS/iOS (*.m, gui/, dm/ios/)"
+        required: true
+        default: true
+        type: boolean
+      delivery_mode:
+        description: "Cách đưa code vào foxstream"
+        required: true
+        default: "pull_request"
+        type: choice
+        options:
+          - pull_request
+          - push_android
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  port-nxnative-custom:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout foxstream (android)
+        uses: actions/checkout@v4
+        with:
+          ref: android
+          fetch-depth: 0
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Cherry-pick from tuandoan2812/nxnative_custom & Auto-sync
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMMITS_INPUT: ${{ inputs.commits }}
+          DROP_APPLE: ${{ inputs.drop_apple_conflicts }}
+          DELIVERY_MODE: ${{ inputs.delivery_mode }}
+        run: |
+          set -euo pipefail
+          git config user.name "foxstream-bot"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          git remote add nxcustom https://github.com/tuandoan2812/nxnative_custom.git
+          git fetch nxcustom main
+
+          BASE_SHA=$(git rev-parse HEAD)
+          BRANCH_NAME="port/nxcustom-${GITHUB_RUN_NUMBER}"
+          if [ "$DELIVERY_MODE" = "pull_request" ]; then
+            git checkout -b "$BRANCH_NAME"
+          fi
+
+          SHAS=$(echo "$COMMITS_INPUT" | tr ',' ' ' | xargs)
+          for SHA in $SHAS; do
+            echo "=== Cherry-picking $SHA from tuandoan2812/nxnative_custom ==="
+            if ! git cherry-pick -x "$SHA"; then
+              if [ "$DROP_APPLE" = "true" ]; then
+                CONFLICTS=$(git diff --name-only --diff-filter=U)
+                REMAINING=""
+                for F in $CONFLICTS; do
+                  case "$F" in
+                    gui/*|dm/ios/*|*.m|*.mm|Makefile|docs/*)
+                      echo "[auto-resolve] Giữ bản của foxstream cho file Apple/docs: $F"
+                      if git cat-file -e "HEAD:$F" 2>/dev/null; then
+                        git checkout --ours -- "$F"
+                        git add "$F"
+                      else
+                        git rm -f "$F"
+                      fi
+                      ;;
+                    *)
+                      REMAINING="$REMAINING $F"
+                      ;;
+                  esac
+                done
+                if [ -n "$REMAINING" ]; then
+                  echo "::error::Xung đột ở file lõi Android/C/Python cần xử lý tay:$REMAINING"
+                  git status --short
+                  exit 1
+                fi
+                if git diff --cached --quiet; then
+                  git cherry-pick --skip
+                else
+                  git commit --no-edit
+                fi
+              else
+                git status --short
+                exit 1
+              fi
+            fi
+          done
+
+          python3 scripts/foxstream_sync.py --rebrand --enable-from "$BASE_SHA" --sync-games --sync-chain
+
+          if [ -n "$(git status --porcelain)" ]; then
+            git add -A
+            git commit -m "foxstream: sync game list and shader chain headers"
+          fi
+
+          python3 -m unittest dm/tools/tests/test_android_games.py dm/tools/tests/test_android_update.py
+
+          if [ "$DELIVERY_MODE" = "push_android" ]; then
+            git push origin android
+          else
+            git push -u origin "$BRANCH_NAME"
+            gh pr create \
+              --base android \
+              --head "$BRANCH_NAME" \
+              --title "port(nxnative_custom): $SHAS" \
+              --body "Port các commit \`$SHAS\` trực tiếp từ kho lưu trữ sạch **tuandoan2812/nxnative_custom**."
+          fi
