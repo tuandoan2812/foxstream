@@ -7,7 +7,7 @@ title_id	040091C0232EE000
 program_id	040091C0232EE000
 
 # ---- App ----
-name	Persona 3 Reload (Nintendo Switch 2)
+name	Persona 3 Reload
 ipa	Persona3ReloadSwitch2.ipa
 app_category	public.app-category.role-playing-games
 pad_layout	full
@@ -23,9 +23,9 @@ romfs_marker	xrd777/Content/Paks/pakchunk1-Sage.pak
 zip_store	.pak:.png:.ucas:.utoc:.metallib
 
 # ---- Memory ----
-# Unreal reserves 62 GiB early in startup. Keep the reservation virtual.
-mem_reserve	0x1028000000
-mem_alias	0x1000000000
+# The Mac opens a 128 GiB alias region; the 4.375 GiB iPhone layout aborts on Unreal's 62 GiB reservation before nnMain.
+mem_reserve	0x140000000
+mem_alias	0x118000000
 mem_stack	0x10000000
 app_pool	0x240000000
 sys_resource	0x5000000

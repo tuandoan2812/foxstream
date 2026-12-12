@@ -18,9 +18,9 @@ modules	main subsdk2 sdk
 romfs_marker	SB/Content/Paks/pakchunk0-Sage.ucas
 zip_store	.bk2:.pak:.png:.ucas:.utoc:.metallib
 
-# Unreal reserves 62 GiB early in startup. Keep the reservation virtual.
-mem_reserve	0x1028000000
-mem_alias	0x1000000000
+# The Mac opens a 128 GiB alias region. The 4.375 GiB iPhone-sized layout aborts on the 62 GiB Unreal reservation.
+mem_reserve	0x140000000
+mem_alias	0x118000000
 mem_stack	0x10000000
 app_pool	0x240000000
 sys_resource	0x5000000

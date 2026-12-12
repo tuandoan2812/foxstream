@@ -11,12 +11,12 @@ A Switch 2 game: v65536 (1.0.0 on the title screen), SDK 21.4.1 built for the Sw
 | `shader_groups /raw/=raw` | `game.tsv` | every RomFS shader is in `raw/NeedleShader.pac` |
 | `depth_mode zero` | `game.tsv` | the game sets near = 0 at boot (`[nvn] depth mode near=0` in the log). Without the key the NSP script's prebuild made the pipeline bases for near = −w, and the first start built all 2,576 pairs again, 25 s before its first frame |
 
-There is no game-specific patch and no cut: the rewriter needs only a site for a compare and swap of the pair x18, x19 (`main+0x19ce5c4`), which holds for any module.
+There is no game-specific patch and no cut: the rewriter needs only [a site for a compare and swap of the pair x18, x19](../../../docs/reference/rewriter.md#compare-and-swap-of-a-register-pair-that-is-x18-x19) (`main+0x19ce5c4`), which holds for any module.
 
 ## Files and shaders
 
 - The dump holds the game as base and update v65536 with the same code modules; the update carries the RomFS: 26.4 GB under `raw/`, 1,435 PACx 403 archives (`.pac`), CRIWARE sound (`.acb`, `.awb`), 93 USM movies (6.05 GB) and texture streaming packages (`.ntsp`).
-- 4,958 shaders: 1,554 from 233 Needle containers with NVN2 records in `main` (1,586 records), 3,404 more from `raw/NeedleShader.pac`, an archive of LZ4 chunks (3,626 records). Decompressed whole, the other 1,434 archives hold no Needle container and no control section. The split takes about a minute and the Mac shaders 3 minutes (none fails); the NSP script's pipeline prebuild, 2,576 pairs, 23 s.
+- 4,958 shaders: 1,554 from 233 [Needle containers with NVN2 records](../../../docs/reference/shaders.md#needle-containers-with-nvn2-records) in `main` (1,586 records), 3,404 more from `raw/NeedleShader.pac`, [an archive of LZ4 chunks](../../../docs/reference/shaders.md#shaders-in-hedgehog-engine-2s-pacx-403-archives) (3,626 records). Decompressed whole, the other 1,434 archives hold no Needle container and no control section. The split takes about a minute and the Mac shaders 3 minutes (none fails); the NSP script's pipeline prebuild, 2,576 pairs, 23 s.
 - **Open:** the prewarm list (`pso_manifest.tsv`) is empty.
 
 ## On the Mac
@@ -27,11 +27,11 @@ There is no game-specific patch and no cut: the rewriter needs only a site for a
 
 ## Found on this game
 
-- The rewriter stopped on `caspal x18, x19, x4, x5, [x16]` (Compare and swap of a register pair that is x18, x19).
-- The shader split stopped on `main`'s Needle containers (Needle containers with NVN2 records) and could not read `raw/NeedleShader.pac` ([Shaders in Hedgehog Engine 2's PACx 403 archives](../../../docs/reference/shaders.md#shaders-in-hedgehog-engine-2s-pacx-403-archives); its table bounds checked since upstream 760c7fe80).
+- The rewriter stopped on `caspal x18, x19, x4, x5, [x16]` ([Compare and swap of a register pair that is x18, x19](../../../docs/reference/rewriter.md#compare-and-swap-of-a-register-pair-that-is-x18-x19)).
+- The shader split stopped on `main`'s Needle containers ([Needle containers with NVN2 records](../../../docs/reference/shaders.md#needle-containers-with-nvn2-records)) and could not read `raw/NeedleShader.pac` ([Shaders in Hedgehog Engine 2's PACx 403 archives](../../../docs/reference/shaders.md#shaders-in-hedgehog-engine-2s-pacx-403-archives)).
 - `nvnDeviceGenerateDebugDomainId`, called once at boot, was unimplemented; the host now hands out a new number for each call.
-- Resolved: everything out of direct light was nearly black in Cyber Space 1-1 (shadowed grass, cliffs, Sonic), where the Switch shows soft, lit green. The G-buffer pixel shaders (`36f8e46fed9e8419`, `489a117741fab2a0`, `94c155b06b5eff54` and others) write the material flags into colour 0's alpha (RGBA8) as 66.5 / 255; the Mac stored 67 where the Switch stores 66, and bit 0 made the deferred lighting `17fef41bdcaf727e` take its ambient from G-buffer 2's colour, which these shaders leave at 0, instead of the sky's SH (Float colours rounded into normalized targets as NVIDIA's colour unit does).
-- 80 of its 352 compute shaders run a block with subgroup operations at a loop exit (A loop exit's subgroup block run by the lanes of every iteration together): found by a translator A/B, not by a picture; what they compute and whether any frame differed is not known. One of them, `0e6f8156033ae07e`, ends the program in that block, which the first form of the fix broke.
+- Resolved: everything out of direct light was nearly black in Cyber Space 1-1 (shadowed grass, cliffs, Sonic), where the Switch shows soft, lit green. The G-buffer pixel shaders (`36f8e46fed9e8419`, `489a117741fab2a0`, `94c155b06b5eff54` and others) write the material flags into colour 0's alpha (RGBA8) as 66.5 / 255; the Mac stored 67 where the Switch stores 66, and bit 0 made the deferred lighting `17fef41bdcaf727e` take its ambient from G-buffer 2's colour, which these shaders leave at 0, instead of the sky's SH ([Float colours rounded into normalized targets as NVIDIA's colour unit does](../../../docs/reference/rendering.md#float-colours-rounded-into-normalized-targets-as-nvidias-colour-unit-does)).
+- 80 of its 352 compute shaders run a block with subgroup operations at a loop exit ([A loop exit's subgroup block run by the lanes of every iteration together](../../../docs/reference/shaders.md#a-loop-exits-subgroup-block-run-by-the-lanes-of-every-iteration-together)): found by a translator A/B, not by a picture; what they compute and whether any frame differed is not known. One of them, `0e6f8156033ae07e`, ends the program in that block, which the first form of the fix broke.
 
 ## Open
 

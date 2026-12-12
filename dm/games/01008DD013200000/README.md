@@ -1,67 +1,74 @@
 # Ori and the Will of the Wisps (`01008DD013200000`)
 
-Update 1.2.1 (v196608) over the base game, SDK 9.4.0. Moon Studios' game (published by Xbox Game Studios) on Unity 2018.4.24f1 IL2CPP with Wwise on NVN, with Unity's native graphics jobs on (`Data/boot.config`). Modules `main`, `subsdk0` (the SDK's movie library) and `sdk`. It plays on the Mac at 60 fps, as on the Switch, from the NSP script's provisional profile with `depth_mode zero` added. It needs one fix of the engine's code: a race in Unity's constant-buffer table crashed 3 of 7 boots, and lock stubs in [`patches.py`](patches.py) close it ([Startup](#startup)). Reached: the shader prewarm loading screen, the Moon Studios logo movie, the title, the main menu, the save slot and difficulty screens, the opening scene, control in Swallow's Nest (walking, jumping) and the pause and options menus. Not run on an iPhone or iPad.
+<!-- PEANUTS: Peanuts-only profile (Banana Native has none for this title) -->
 
-**Android (current): ported from upstream nxnative `4c574a6f0`; not run on Android.** The profile and the notes below are upstream's (seedds/nxnative, commits `4c574a6f0`, `156de5a11`): their status, measurements and open items are from the Mac, and from the iPhone where they say so. No readiness rows, so the launcher does not list the game as supported on Android. Links to reference entries and notes this tree does not have go to upstream.
+Moon Studios' *Ori and the Will of the Wisps* (Unity 2018.4.24f1 IL2CPP, Wwise; SDK `9.4.0`, NVN). `subsdk0` is the movie module.
 
-## What it needs
+## Status
 
-| Setting | Where | Why |
-|---|---|---|
-| lock stubs around Unity's constant-buffer table API (main 1.2.1) | [`patches.py`](patches.py) `STUBS` | the main thread and the render thread change the table at once; see [Startup](#startup) |
-| `sys_resource 0x0`, 4 GB guest layout: `mem_reserve 0x100000000`, `mem_alias 0x10000000`, `mem_stack 0x10000000`, `app_pool 0xCD500000`, `mem_used 0x9d6c000` | [`game.tsv`](game.tsv) | the NSP script's guess: no virtual address memory, so main sets a heap (3.05 GB of a 3.25 GB heap region). It held in play; see [Memory](#memory) |
-| `depth_mode zero` | `game.tsv` | the game calls `nvnDeviceSetDepthMode` with near = 0, so the pipeline bases made before it runs take that mode. The provisional profile had no key, so the NSP script's prebuild made bases the game never used and it compiled its own behind the loading screen |
+Provisional (2026-11-30). Packed on the PC from update 1.2.1: all three modules rewritten, all 52,638 shaders translated and valid for `spirv-val`.
 
-## Startup
+Played on an AYN Thor (Adreno 740, Turnip 27.0.0-R2), 2026-11-30, about 8 minutes: the title, Start Game, a save slot, Normal mode, the opening scene, then Ori in play from the log into Swallow's Nest and on through the forest. The first cold start prepares 26,600 programs in 138 s before the game starts; a relaunch reads the pipeline cache and starts without a prepare. Audio (the game's own AudioOut) at 48 kHz with 2 underruns at the start only, no crash. Frame rate: 59.3 fps at the log and the title, **36-45 fps in the Swallow's Nest forest** (about 900 draws a frame): the Vulkan replay's CPU recording takes about 26 ms a frame while the GPU is busy 8.8 ms, so the host is the limit there, not the profile. The profile offers frame rate caps from 30 to 120 fps (see [Frame rate](#frame-rate)). On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
 
-- **The crash (resolved):** boot crashed in its first second of shader loading in 3 of 7 Mac runs, in a `std::map` copy (`main+0x3e528`) walking a node pointer that is no pointer (`0x7e600004755` twice, `0x3` once), on the main thread or `UnityPreload`. It is [Unity's constant-buffer table changed by two threads at once](https://github.com/seedds/nxnative/blob/4c574a6f055217ac0b6d5fbeccd1eb22b86dbe90/docs/reference/threads.md#unitys-constant-buffer-table-changed-by-two-threads-at-once): the shared GfxDevice (`+0x2f88` = 0) keeps the layouts in a vector at `+0x3068` and takes no lock; the main thread queues "set this constant buffer" (client slot `0x208`, `main+0xab7d0`, command `0x2737`) and then registers the layout on the real device (slot `0x210`, `main+0x34f80`), while `UnityGfxDeviceWorker` runs the command (`main+0x24de0`). Probes showed both inserting key `0x142007ed4f5d` 0.1 ms apart. With `gfx-enable-gfx-jobs=0` and `gfx-enable-native-gfx-jobs=0` in a patched copy of `boot.config` both threads still inserted, so turning graphics jobs off is no fix.
-- **Who uses the table** (probes at every function of its API, 45 s of loading, all on the shared device): the main thread through the register (`main+0x34f80`, 5,069 calls) and the member lookup (`main+0x353c0`, 5,915); the render thread through the program-parameter apply per draw (`main+0x24550`, 148,069), the set (`main+0x24de0`, 74,548), the slot moves (`main+0x25110`, 121,913) and the value writes (`main+0x35510`, 93,552); inserts (`main+0x2d640`) on both. No graphics-job thread touched it in that stretch.
-- **The fix:** the stubs run the registry's own recursive mutex (`[main+0x7e48960]`, which the graphics-job devices take in `main+0x2df18`) around every function of that API on the shared device: those above and the multi-set (`main+0x2d200`), the slot reset (`main+0x29330`) and the copy into a graphics-job device (`main+0x29120`). The first version locked only the insert, the set and the register (10 of 10 boots), which left the render thread's lookups and writes open to the main thread's inserts; with every function locked, 10 of 10 boots ran on and the render thread's CPU time in the same scenes stayed the same (about 58 ms/s in the opening, 67–73 in the forest; 58 and 70–73 before).
-- **Unity's stream-buffer handshake:** the [engine rule](../../../docs/reference/threads.md#unitys-stream-buffer-handshake-loses-a-wake-up-on-apple-cores) matches none of its four functions in this build (`main.match.tsv`), as in Ori and the Blind Forest. No boot froze without it (about 30 boots).
-- **The first boot** of a working folder with no pipeline archive waits about 3 minutes at a black screen while the NSP script's prebuild (26,600 pairs) runs; point `run/pso_archive` at the build's.
-- **The loading screen** (Ori running in a pool of light) is Moon's shader prewarm, as in Blind Forest, but this build keeps present interval 1 through it: about 85 s at 60 fps with a filled archive, then the Moon Studios logo movie (`subsdk0`, 1920x1080) and the title about 2 minutes after boot. How long it takes on the Switch is not known.
-- With the window not visible (behind other windows when the run started) the display link stalled and the loading screen ran at about 28 fps; with the window in front it runs at 60.
+## Tested on
+
+- **OnePlus CPH2691:** Snapdragon 8 Gen 3 (Adreno 750), 12 GB, Android 15; Turnip 27.0.0-R2, Turnip T30 (the launcher's PurpleVK 26.3.0) and Qualcomm's own driver (512.762, build de2cf4e254); a controller; 2026-11-27 to 2026-12-08.
+  - **Long sessions (2026-12-08, the registry lock on, a fresh pipeline cache each):** a new game, its opening movie (1080p AVC through the host's movie decoder: 570 packets in, 561 frames out) and about 30 minutes of continuous play into the forest on each driver, the second session from the first one's save. No crash, no Vulkan error or device loss, 0 audio underruns. Qualcomm's driver, 31 minutes: 55 fps median (10 % of seconds under 37), 12 % of frames dropped. Turnip 27.0.0-R2, 30 minutes: 60 fps median, 1.7 % dropped. Frames over 100 ms after the first two minutes: 15 and 11, the longest 720 and 503 ms: most with the game's main thread busy (area loads), the others in pipeline creation from the fresh cache or the replay thread. Memory: the host's footprint rose from 1.3-1.5 GB to 2.1-2.4 GB in the first area and then held (peak 2.37 and 2.65 GB); on Turnip the game process's total PSS (`dumpsys meminfo`, every 3 minutes) held at 3.58-3.67 GB from minute 6 to the end, 1.1-1.4 GB of it swapped.
+  - **Play:** the opening to the first area with Ku, about 6 minutes a run, on both drivers: no crash, no GPU hang, no shader missing. Turnip: 60 fps, none dropped (p95 17.5 ms). Qualcomm's driver: about 54 fps (p50 18.5 / p95 23 ms), bound by the replay thread's recording (18.3 ms a frame for about 600 draws and 92 render passes; GPU about 11 ms). The stripes on Ku's mother and the spider as the shot after "We named her Ku" fades in are the game's own dithered fade: both drivers draw them.
+  - **Saves (Qualcomm's driver):** a checkpoint save made after Ku's fall in Inkwater Marsh loaded at its place. Six minutes of play from it into the caves reached new checkpoints: the game wrote `saveFile0.uberstate` again and three more of its own backups. After a force-stop and a new start, the slot loaded at the new checkpoint.
+- **AYN Thor:** Snapdragon 8 Gen 2 (Adreno 740), Android 13, Turnip 27.0.0-R2, 2026-11-30, about 8 minutes (Status) and the frame rate caps ([Frame rate](#frame-rate)), before the registry lock.
 
 ## Frame rate
 
-- **60 fps, as on the Switch.** The game presents at interval 1; `fps_target` is not set.
-- **Measured** (windowed, Apple M6, 60 Hz screen, Swallow's Nest): frame time p50 16.66 / p95 16.80 ms, GPU about 6 ms a frame, NVN submit and present about 3 ms, CPU 66–105% of one core. Behind the dense foliage just past the area title, one 5-second stretch was GPU-bound (GPU p50 18 ms, frame p50 18.4 ms). Resolved: that stretch was the host refusing uniform shadows over the page of the game's two timestamp reports a frame ([Counter reports of a running submission refused uniform shadows by page](https://github.com/seedds/nxnative/blob/4c574a6f055217ac0b6d5fbeccd1eb22b86dbe90/docs/reference/rendering.md#counter-reports-of-a-running-submission-refused-uniform-shadows-by-page), issue #1660). Since the fix, the new-game route into Swallow's Nest holds frame time p50 16.67 ms in every 300 frames with GPU p50 at most 6.0 ms; before it, the same route spent about 15 s at 25–28 ms.
-- 120 fps is not tried. The rewriter finds Unity's `Application.targetFrameRate` (`main+0x74f8ad0`) through the internal-call table, but not the `vSyncCount` getter (`main+0x3b51a0`, `[RED] … not read` from `unity_fps.py`), so the host could not write that.
+Unity steps the game by the time that passed (a fixed loop plus delta time; this `main` has the 120 fps path of the Xbox Series build). The profile paces the display (`present_interval display`) and offers caps from 30 to 120 fps, 60 by default, 90 and 120 experimental. A 30 cap steadies the forest, where the Thor holds 36-45 fps.
+
+Measured on the AYN Thor (Snapdragon 8 Gen 2), Android 13, Turnip 27.0.0-R2, 2026-11-30, in a new game with a short walk from the start on the log. Rendered fps: 20.0 at 20, 29.9 at 30, 59.3 at 60, 90-119 at 120; 40, 45 and 90 were not run. Game speed held at 30, 60 and 120: Ori walked the same distance. At 20 Ori walked about half the distance, so 20 is not offered (`fps_limit_min 30`). Loading follows the frame rate: from launch to the title took about 5 times as long at 30 and 7 times at 20. The panel ran at 118.5 to 120 Hz, so 90 and 120 were shown.
+
+## Builds
+
+| Version | Display | `main` | `subsdk0` | `sdk` |
+|---|---|---|---|---|
+| `v196608` | `1.2.1` | `11c33c7c2dbd3c5491841f67495c7ee8` | `8bdabfabc6964cd9e55b7079659f51f1` | `014256a5d58180219805a7d05fba02e4` |
+
+The base game (`v0`) is not listed: the update is the package build.
+
+## Shaders
+
+52,638 stage shaders: Unity `Shader` and `ComputeShader` objects in the 308 `Data/data_*.unity3d` UnityFS files (17,892 of them in `data_0.unity3d`), read by `unityfs.py` with the files' own type trees, plus 5 of the player's GLSLC outputs in `main`. By stage: 26,358 vertex, 26,232 pixel, 25 compute (Unity's `Internal-Skinning` / `Internal-BlendShape`, `TiledLightsCulling`, the game's `MeshTrail` and `ImageComparison`), 11 geometry, 6 hull and 6 domain (tessellation: the patch pipelines of tessellated draws on Vulkan). Unity 2018.4 keeps one stage per blob entry, so the vertex stages are paired by `unity_pass_pairs` (`pso_pairs.tsv`). The Vulkan library is 439.3 MB (1,458.3 MB of SPIR-V before compression).
+
+The game copies its `NVNprogram` objects after `nvnProgramSetShaders` and draws with the copies; the program's shader keys are kept by serial since #914 (`peanuts-docs/reference/nvn-objects.md`), which this game needs.
+
+## Rewrite census
+
+From the `v196608` (`1.2.1`) survey:
+
+- `main`: 19,735,602 instructions (198 undecodable), 14,835 `x18` uses.
+- `sdk`: 1,377,571 instructions (273 undecodable), 11,183 `x18` uses, 61 `svc`, 60 `mrs tpidrro_el0`, 32 `mrs cntpct_el0`, 3 `msr tpidr_el0`, 2 `mrs tpidr_el0`.
+- `subsdk0`: 895,350 instructions (314 undecodable), 10,201 `x18` uses.
 
 ## Memory
 
-- **Current:** from the title into Swallow's Nest, resident up to 3.46 GB, 1.17 GB of it GPU memory. The heap is 3.05 GB of the hardware pool; no alias region is used (no virtual address memory).
-- Later areas are not measured. On an iPhone, 3.46 GB resident is above what earlier 4 GB-class ports held; not checked.
-
-## Files and shaders
-
-- The RomFS has 4,981 files, 2.83 GB: 308 UnityFS bundles (`data_1.unity3d` and the rest, 1.32 GB), 3,989 Wwise `.wem` streams and 124 `.bnk` banks under `Data/StreamingAssets` (1.44 GB), two `.mp4` logo movies and two `.wmv`.
-- 52,638 shaders, from the UnityFS bundles and main's GLSLC outputs. All built for the Mac in 26 minutes, none failed.
-- The NSP script's prebuild makes pipeline bases from 26,600 shader pairs in about 3 minutes on the Mac (15,584 built, 10 left to the draws, none failed).
-- `pso_manifest.tsv` is empty: no run recorded one.
-
-## Sound
-
-- With `DM_AUDIO=1` the game opens one AudioOut (2 channels, 240-frame device buffer) and runs with no underruns; playback was not listened to or dumped.
-
-## Mac routes
-
-- Build with `scripts/build_ipa_from_nsp.py <NSP folder> -k <prod.keys> --platform mac` and use its printed command. Keep the window in front.
-- `DM_CTL` presses of 0.4 s (`A~0.4`) work on the menus.
-- From a fresh save: the title about 2 minutes after boot. A on Press A, A on Start Game, A on slot 1, A on Normal Mode (preselected). The opening scene plays for about 45 s, then Ori stands on a log; `LLeft` walks off it into Swallow's Nest. Plus opens the pause menu (Resume, Skip Prologue, Options, Exit); one Down press of 0.4 s moved two entries, to Options.
-- Controls checked: A on menus, the left stick, A to jump, Plus.
-
-## Open
-
-- No fight, ability, save point or area past the first screens of Swallow's Nest is checked. Skip Prologue was not reached.
-- The two-minute loading screen: whether the prewarm is paced by frames and how long it takes on the Switch.
-- Sound was not heard or dumped.
-- iPhone and iPad runtime validation (memory first); no IPA has been built.
-- 120 fps is not tried.
-- Input has gone only through `DM_CTL`, not a controller or the keyboard.
-- The base game (1.0.0) alone was not played or registered; packing it takes a derived profile, which would not get the lock stubs (they are keyed by 1.2.1's main).
+The survey's guess, as the other Unity 2017.4 games without virtual address memory (Cuphead, Return of the Obra Dinn): the NPDM declares no system resource and `main` sets a heap of the pool − used memory, so the 4 GB block (`mem_reserve 0x100000000`, `mem_alias 0x10000000`, `mem_stack 0x10000000`). The rewritten modules are 161 MB (`main` 133.2 MB, `sdk` 20.1, `subsdk0` 7.9), so `mem_used 0x9d6c000` (157.4 MB, `profile_guess.mem_used`: the image without the patch area's bss, plus 4 MB); with the default 64 MB `SetHeapSize` would fail. On the AYN Thor the layout works: a 3.05 GB heap in the 3.25 GB region, footprint peak 4.1 GB, no refused map.
 
 ## Found on this game
 
-- [Unity's constant-buffer table changed by two threads at once](https://github.com/seedds/nxnative/blob/4c574a6f055217ac0b6d5fbeccd1eb22b86dbe90/docs/reference/threads.md#unitys-constant-buffer-table-changed-by-two-threads-at-once): the boot crash in the first second of shader loading.
-- [Counter reports of a running submission refused uniform shadows by page](https://github.com/seedds/nxnative/blob/4c574a6f055217ac0b6d5fbeccd1eb22b86dbe90/docs/reference/rendering.md#counter-reports-of-a-running-submission-refused-uniform-shadows-by-page): seconds at 35–40 fps (15–18 fps on an M3 Max) after a slow frame, issue #1660.
+In this profile:
+
+- **Qualcomm's compiler crashes at the start, every run:** `SIGSEGV` in `libllvm-qgl.so` creating Unity's `TiledLightsCulling` `CullLights` (compute `336c494e5c50933f`, two ballots and a shuffle); `game.tsv` `subgroup_one_lane` (that driver only).
+- **An early crash in the game's own code, about 1 run in 10, either driver:** two threads insert into the NVN device's registry with no lock; the `obs` rows of `patches.tsv` take a guest lock around both methods (Turnip, 25 s runs: 0 crashes in 40 with it, 4 in 40 without): [Two threads of a Unity NVN device](../../../peanuts-docs/reference/threads.md#two-threads-of-a-unity-nvn-device) (added by #1212).
+
+General host and tool changes first needed here; each applies to every game:
+
+- **Program objects copied after `SetShaders`:** [Drawing with a copy of a program object](../../../peanuts-docs/reference/nvn-objects.md#drawing-with-a-copy-of-a-program-object).
+- **A lock the game's own code lacks, around two methods (`OBS_GUEST_LOCK`):** [Two threads of a Unity NVN device](../../../peanuts-docs/reference/threads.md#two-threads-of-a-unity-nvn-device) (added by #1212).
+- **A device loss at the title scene on Qualcomm's driver:** [Depth and stencil state lost at a new render pass](../../../peanuts-docs/reference/rendering.md#depth-and-stencil-state-lost-at-a-new-render-pass-on-qualcomms-driver-android).
+- **Characters in magenta blocks on Qualcomm's driver (`DM_VK_BLEND_COPY`):** an 89 s recording of the opening had no block with it and the blocks back from the Ku cutscene's first shot without it: [A NaN kept in a target by ONE, ZERO blending](../../../peanuts-docs/reference/rendering.md#a-nan-kept-in-a-target-by-one-zero-blending-android).
+
+## Open
+
+- The frame rate in the forest (36-45 fps): the replay's CPU recording per draw (about 29 us), a host matter.
+- Tessellated draws: on Turnip 27.0.0-R2 the 30-minute session drew with two of the hull shaders (`Hidden/UberShader`), no error; on Qualcomm's driver the log does not show whether one ran.
+- The registry's three other callers (`main+0x24550`, its callee `main+0x35510`, and vtable slot 67 `main+0x2d200`) search and insert with no lock and are not gated. Call-site gates on all five callers saw none of the three in three 30 s runs on Turnip (only the worker's `main+0x24de0` and the main thread's `main+0x34f80`); which thread reaches them later in the game is not known. Neither 30-minute session crashed.
+- Qualcomm's driver: which passes write the first NaN texels that the blocks kept (a few from `92f2f295a3e5b253`, a depth copy, an edge filter and others; none on Turnip), and the 54 fps there (the replay's recording, a host matter).
+- Game owned runs uncapped with display pacing (`present_interval display`) rather than at the game's own rate: here 87-119 fps.
+- Companion: none.

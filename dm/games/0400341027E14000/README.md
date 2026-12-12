@@ -1,39 +1,44 @@
 # Stellar Blade Complete Edition (`0400341027E14000`)
 
-Base package v0, in-game version 1.0.0. Unreal Engine 4.26.2 uses SDK 21.4.0, NVN2 and Bink 2. The profile uses a 64 GiB virtual alias region for the observed 62 GiB engine reservation.
+Switch 2 base `v0`, with 1.0.0 on the title screen. Unreal Engine 4.26.2, SDK 21.4.0 (Ounce), NVN2 and Bink 2. The development host loads `main`, `subsdk2` (NintendoSDK_movie) and `sdk`.
 
-## Validation
+**Mac opening verified.** The M6 Mac mini with 16 GB on macOS 27.2.1 reached the title, started a Normal Mode new game, rendered the opening and responded to the ZR prompt in the pod. Continue restored the beach combat tutorial after a clean restart. Both gameplay samples were taken standing still.
 
-Android bring-up profile for explicit test builds using `-PnxGames=0400341027E14000`.
+## Frame rate
 
-Upstream reached the beach combat tutorial on the Mac. Android Prepare succeeded from the installed `.nx`, and both the Qualcomm system driver and Turnip completed the 62 GiB virtual alias reservation. The default settings reached Android's low-memory kill. With the stronger RAM saver, both drivers reached the intro after starting a new game and then reported `VK_ERROR_DEVICE_LOST`. Turnip reproduced the loss with FSR 1 in place of GSR2. On the rerun after the sampler fix, Turnip still lost the device during the intro. Its last observed GPU breadcrumb preceded compute shader `5c01ee27f4aa3382`, followed in the recording by `8294b8f20429b263`. Both use a bindless texture pool and formatless storage-image writes. A lost device can leave the breadcrumb buffer incomplete, so the failing operation remains open along with beach tutorial validation.
+The development host used the game's default settings with 1920×1080 game output. Each sample lasted 20 seconds.
+
+| Scene | Average FPS | 5-second averages |
+|---|---:|---:|
+| Title screen | 59.8 | 59.2–60.0 |
+| Beach immediately after the pod, on the first run | 34.9 | 33.2–36.4 |
+| Beach combat tutorial, after Continue with the expanded shader library | 53.4 | 50.8–55.2 |
+
+The original figures count game submissions. The drawable callbacks supplied no usable display timestamps. The two beach samples have different camera positions and pipeline cache state.
+
+After the signed-reduction fix, chain `67f09d413ea3` ran on the same M6 Mac mini at 1920×1080. The drawable callbacks measured 60.7 FPS on the title screen and 39.3 FPS in two 20-second windows. The beach sample began 52 seconds after Continue, while an enemy was attacking the player and no inputs were sent. The previous 53.4 FPS sample used a 60 Hz display link and a different pipeline archive. This run used a 120 Hz link.
+
+After the [retired buffer-texture ownership and TextureBuffer pool-patching fix](../../../docs/reference/frame-rate.md#retired-buffer-textures-and-mtltexturetypetexturebuffer-pool-table-churn), an apples-to-apples standing-still comparison on the same M6 Mac mini (chain `09447fabad2b`, partial shader library and pipeline archive, 120 Hz link, `DM_METAL_HUD=1`, 20-second beach combat tutorial window after Continue) improved drawable average frame rate from 46.55 FPS (`21.48 ms` mean / `17.96 ms` p50; `46.80 FPS` submissions, `44.8–49.6` 5-second averages) to 57.58 FPS (`17.37 ms` mean / `16.67 ms` p50; `54.00 FPS` submissions, `46.0–60.4` 5-second averages), cutting rendered-frame replay CPU from `31.60 ms` to `11.05 ms` p50, whole `pool_walk` builds from `3.78` (`5.45 ms`) to `0.05` (`0.12 ms`) per present, and `g_ghost` from `9,419` entries (`961,272` puts) to `421` (`525` puts).
+
+## Shaders
+
+- The global and game archives in `SB/Content/Paks/pakchunk0-Sage.pak` contain 195,789 LZ4-compressed records. The split yields 98,352 keys, including eight ray-tracing modules in seven global records. The paired hit group contributes two independently keyed modules. See [LZ4-compressed Sage archives](../../../docs/reference/shaders.md#lz4-compressed-unreal-shader-archives-with-switch-2-records) and [Unreal LSLG ray-tracing hit groups](../../../docs/reference/shaders.md#unreal-lslg-ray-tracing-hit-groups).
+- The game selects near-zero depth. The profile sets `depth_mode zero` so the offline pipeline bases use the same vertex entry point.
+- The selected Mac build now has all 4,581 requested keys ready. It includes the 20 keys recorded during the first run's cinematic and beach. The build ran from a copy of the checkpoint save and requested no new shader keys through the beach sample.
+- **Resolved.** Global compute keys `4f1e8ffd9d9d3bbd` and `2051349ea7ba3756` use [signed buffer image min and max](../../../docs/reference/shaders.md#signed-buffer-image-min-and-max-sureds32). Both compiled into Metal libraries with signed buffer image bindings. The checkpoint run did not establish execution of those kernels.
+- The host's normal 1920×1080 DLSS substitute uses temporal MetalFX. It falls back to bilinear scaling for the separate 1920×2048 output for which MetalFX refuses a scaler.
+- **Open.** Native RT execution remains unsupported: all eight stock UE4 global RT modules advertise 64 bytes at module scope and zero per-entry stack bytes, `4852fee9e18ea003` is a kind-5 any-hit callback (`RET.ABS.NODEC R6` at `+0xe0`, whereas the current scheduler's bodies return through `R4:R5`), and both ray-generation shaders load the scene address indirectly via `c[3][0x420]` with nonzero flags/SBT parameters in `R37`. Full shader builds now skip `rt_library_b` with `[RED]` instead of stopping on these modules ([Unsupported ray-tracing modules in full shader builds](../../../docs/reference/shaders.md#unsupported-ray-tracing-modules-in-full-shader-builds)). The opening test covers the selected raster and compute library.
+
+## Driving it on the Mac
+
+Build the development host and the recorded opening shaders with `scripts/build_ipa_from_nsp.py <game folder> --platform mac --seen-shaders`, then use its printed run command. Accept the first-run settings with A and close the reward cards with B where indicated. At the title, choose New Game and a difficulty. Hold ZR when prompted in the pod.
+
+## Address space
+
+The SDK's existing constructor matcher reduces the node area to 62 MiB. The engine reserves 62 GiB at alias `+0.06 GiB` from `main+0x87cb254`. The first 15 seconds of the Mac boot mapped 1.85 GiB within the engine's reservation and used addresses up to `+38.65 GiB` relative to the reservation, with Unreal's own FMallocBinned3. The Mac host reserves a 128 GiB alias region for Switch 2 games.
+
+**Open.** The heap probe on the Mac with an iPhone-sized 4.375 GiB alias region aborts before `nnMain` at the reservation above. The game lacks the option string used by the shared Unreal region matcher. The shared allocator matcher found the FMallocBinned3 vtable but did not identify a constructor. No iOS build or device run was made.
 
 ## Found on this game
 
-- [Linear samplers paired with integer image views](../../../docs/reference/rendering.md#linear-samplers-paired-with-integer-image-views-android). The integer-format validation errors cleared on the Qualcomm driver after the sampler fix. The render path still reported separate validation errors for unfilterable formats and storage texel buffer writes.
-- [Indexed image atomics in Vulkan translation](../../../docs/reference/shaders.md#indexed-image-atomics-in-vulkan-translation). The offline probe recovered 31 rejected shaders requested during the opening.
-- [Indirect dispatch with an empty compute shader](../../../docs/reference/rendering.md#indirect-dispatch-with-an-empty-compute-shader). The patched replay elided shader `1978949e6d97ac17` on Turnip Mesa 27.0.0-devel. The intro was still corrupt, and the GPU was lost at frame 8,468. The last compute breadcrumb preceded `5c01ee27f4aa3382`.
-
-### Android opening on AYN Thor
-
-Both compute keys named in the intro trace use 64 threads per workgroup in the dump. A library made from runtime requests alone used a single thread per workgroup. An offline library with the extracted shader facts corrected the group size. The [uniform image binding candidate](../../../docs/reference/shaders.md#vulkan-storage-image-arrays-with-a-handle-in-a-compute-uniform-buffer) resolved the dispatches' images. A second probe used a constant descriptor index and bound the same images.
-
-Turnip Mesa 27.0.0-devel still lost the GPU during the intro with the rebuilt library and either binding probe. PurpleVK 26.3.0-devel also lost the GPU with the constant descriptor index. The game drew parts of the scene with FSR 1 and had severe lighting and geometry artifacts. The library translated 3,447 of the 4,582 shaders in the opening selection. Most failures were compute shaders using bindless image atomics. Beach movement remains unverified.
-
-A full compute barrier after each dispatch reproduced the device loss. A separate Turnip run submitted the two suspected dispatches individually and waited for each submission. It used the bilinear DLSS replacement through the previous failure point and kept presenting past frame 8,900. The opening still showed severe rendering corruption. That run changed the upscale path and the submission schedule together, so it leaves the cause of the earlier loss open.
-
-
-The unsplit bilinear run also lost the device, at frame 8,215. Its last observed breadcrumb preceded compute shader `1978949e6d97ac17`. A frame captured before that loss replayed to completion on both drivers and showed the same broken geometry on each. Turnip reproduced the live pixels exactly in one replay and differed by at most one byte value per channel in another. All 29 unique missing shader keys in that replay were compute programs that fail on indexed image atomics. Beach combat remains unverified.
-
-
-A live Turnip run with Vulkan image and buffer robustness enabled still lost the GPU at frame 8,421. In the captured frame, a compiler probe gave compute shader `cde278b13a5607fc` a static R32Uint buffer-image binding from a proven uniform offset using its baked C1 value. Both shader variants passed validation. The Turnip replay then ran eight previously skipped dispatches using a registered five-texel buffer. Its final pixels matched the replay without that shader. The remaining captures contain indexed atomics with other address expressions and formatless image reads or writes.
-
-Restoring all 29 indexed-atomic shaders in the captured frame added buffer writes and left the final corrupted image identical. A live Turnip probe with 54 recovered compute shaders still lost the GPU. The missing work and rendering corruption remain open.
-
-Turnip still logged unmapped GPU reads with the empty dispatch elided. A separate probe initialized the bindless image table to Vulkan null descriptors, used a default sampler for empty sampler slots and cleared stale slots. The driver still logged unmapped reads. The read's source remains open.
-
-With the empty dispatch elided, a second Turnip trace lost the GPU at frame 8,388. The indirect arguments at shader `5c01ee27f4aa3382` were each above the device limit of 65,535 groups. The three words also decode to floats forming a near-unit vector. The argument buffer was inside placed guest RAM. This compute shader reads textures and writes an image, so it remains necessary when the arguments are valid. The next trace identified a writer of one of the invalid patterns.
-
-A Turnip buffer trace observed shader `83f2191c7ab815c0` writing the same packed words seen in an earlier invalid indirect dispatch. The preceding one-workgroup shader `f7bedea8b2a21307` is supposed to initialize three texels with workgroup counts. Replay left its storage texel buffer unbound because the uniform-handle resolver only handled storage images. The storage texel buffer candidate resolved its buffer at uniform slot 13, byte 32, and retyped the write to preserve integer bits. Turnip reached the beach combat tutorial and continued presenting through frame 14,700 in the seven-minute test. The beach scene and character still showed severe rendering corruption.
-
-The Turnip checkpoint resumed beach combat twice. The seven-minute run drew corrupted geometry in parts of the intro, while checkpoint gameplay drew the beach, characters and attacks with visible lighting and geometry artifacts. The hardened binding rewrite passed SPIR-V validation and reloaded the checkpoint. A captured low-health frame showed the beach in intermediate targets before the final scene faded to black. Turnip and the Qualcomm system driver replayed that frame to the same final pixels. Restoring 50 missing compute programs on Turnip added 77 dispatches and modified 234 additional pool blocks. The final pixels were identical, one sampled scene target changed 2,778 pixels and the second was unchanged. Rendering correctness remains open.
+- [Retired buffer textures and `MTLTextureTypeTextureBuffer` pool-table churn](../../../docs/reference/frame-rate.md#retired-buffer-textures-and-mtltexturetypetexturebuffer-pool-table-churn)
