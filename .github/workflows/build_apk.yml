@@ -4,21 +4,21 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "Nhánh cần build (ví dụ: android hoặc nhánh PR port/...)"
+        description: "Nhánh cần build (mặc định: android)"
         required: true
         default: "android"
         type: string
       game_scope:
-        description: "Phạm vi game trong APK (switch2_fast build mất ~4 phút, all build đủ 112+ game)"
+        description: "Phạm vi game (all = toàn bộ ~220+ game từ TDnative + Peanuts + Switch 2; switch2_fast = toàn bộ ~30 game Switch 2 build nhanh)"
         required: true
-        default: "switch2_fast"
+        default: "all"
         type: choice
         options:
+          - all
           - switch2_fast
           - custom
-          - all
       extra_games:
-        description: "Thêm Title ID 16 ký tự hex (cách nhau dấu phẩy, dùng cho switch2_fast hoặc custom)"
+        description: "Thêm Title ID 16 ký tự hex (cách nhau dấu phẩy, dùng khi chọn custom)"
         required: false
         default: ""
         type: string
@@ -44,8 +44,13 @@ permissions:
 jobs:
   build-apk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
+      - name: Free unused runner disk space
+        run: |
+          sudo rm -rf /opt/ghc /usr/local/share/boost /usr/local/lib/android/sdk/ndk/26* /usr/local/lib/android/sdk/ndk/27* || true
+          df -h /
+
       - name: Checkout source
         uses: actions/checkout@v4
         with:
@@ -58,7 +63,7 @@ jobs:
           sudo apt-get install -y zsh ninja-build cmake ccache curl git unzip perl libdigest-sha-perl
 
       - name: Setup JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: "temurin"
           java-version: "17"
@@ -131,7 +136,9 @@ jobs:
         env:
           CMAKE_C_COMPILER_LAUNCHER: ccache
           CMAKE_CXX_COMPILER_LAUNCHER: ccache
-          CCACHE_MAXSIZE: "3G"
+          CCACHE_MAXSIZE: "5G"
+          CCACHE_NOHASHDIR: "true"
+          CCACHE_SLOPPINESS: "include_file_ctime,include_file_mtime"
           SCOPE: ${{ inputs.game_scope }}
           EXTRA_GAMES: ${{ inputs.extra_games }}
           REL_VER: ${{ inputs.release_version }}
@@ -141,8 +148,11 @@ jobs:
           NX_SIGN_PASS: ${{ secrets.NX_SIGN_PASS }}
         run: |
           set -euo pipefail
+          ccache -z || true
           GRADLE_ARGS=("-PnxPackStage=/tmp/foxstage/stage")
           GAMES_ARG=$(python3 scripts/foxstream_sync.py --print-games "$SCOPE" --extra-games "$EXTRA_GAMES")
+          GAME_COUNT=$(echo "$GAMES_ARG" | tr ',' '\n' | grep -c . || true)
+          echo "=== Building FoxStream APK with $GAME_COUNT game profiles (scope=$SCOPE) ==="
           GRADLE_ARGS+=("-PnxGames=$GAMES_ARG")
 
           if [ -n "$REL_VER" ]; then
@@ -164,6 +174,7 @@ jobs:
           chmod +x android/app/gradlew
           (cd android/app && ./gradlew "${GRADLE_ARGS[@]}" apk)
           rm -f /tmp/foxstream-release.jks
+          ccache -s || true
           ls -lh android/app/out/*.apk
 
       - name: Upload APK Artifact

@@ -1,10 +1,13 @@
-name: FoxStream - Sync from TDnative
+name: FoxStream - Auto Sync All Clean Mirrors
 
 on:
+  schedule:
+    # Tự động kiểm tra và đồng bộ hàng ngày lúc 06:30 sáng giờ Việt Nam (23:30 UTC)
+    - cron: "30 23 * * *"
   workflow_dispatch:
     inputs:
       sync_mode:
-        description: "Chế độ đồng bộ từ kho sạch tuandoan2812/TDnative"
+        description: "Chế độ đồng bộ (push_android = cập nhật thẳng vào nhánh android)"
         required: true
         default: "push_android"
         type: choice
@@ -12,6 +15,16 @@ on:
           - push_android
           - pull_request
           - cherry_pick
+      harvest_peanuts:
+        description: "Tự động gộp toàn bộ hồ sơ game Switch 1 từ kho sạch tuandoan2812/peanuts_custom (nhánh dev)"
+        required: false
+        default: true
+        type: boolean
+      harvest_nxnative_sw2:
+        description: "Tự động gộp toàn bộ hồ sơ game Switch 2 mới từ kho sạch tuandoan2812/nxnative_custom (nhánh main)"
+        required: false
+        default: true
+        type: boolean
       commits:
         description: "Mã commit SHA bên TDnative (chỉ điền khi chọn cherry_pick)"
         required: false
@@ -22,9 +35,14 @@ permissions:
   contents: write
   pull-requests: write
 
+concurrency:
+  group: foxstream-auto-sync
+  cancel-in-progress: false
+
 jobs:
-  sync-tdnative:
+  sync-all-mirrors:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - name: Checkout foxstream (android)
         uses: actions/checkout@v4
@@ -43,31 +61,38 @@ jobs:
         with:
           python-version: "3.14"
 
+      - name: Install Python tool packages
+        run: python3 -m pip install lz4==4.4.5 capstone==5.0.9 fonttools==4.67.0
+
       - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
 
-      - name: Sync from tuandoan2812/TDnative & Rebrand FoxStream
+      - name: Auto-Sync TDnative + Harvest Peanuts & nxnative Game Profiles
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SYNC_MODE: ${{ inputs.sync_mode }}
-          COMMITS_INPUT: ${{ inputs.commits }}
+          SYNC_MODE: ${{ inputs.sync_mode || 'push_android' }}
+          HARVEST_PEANUTS: ${{ inputs.harvest_peanuts == false && 'false' || 'true' }}
+          HARVEST_NX_SW2: ${{ inputs.harvest_nxnative_sw2 == false && 'false' || 'true' }}
+          COMMITS_INPUT: ${{ inputs.commits || '' }}
         run: |
           set -euo pipefail
           git config user.name "foxstream-bot"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
+          START_HEAD=$(git rev-parse HEAD)
+          BRANCH_NAME="sync/mirrors-${GITHUB_RUN_NUMBER}"
+
+          # 1. Chỉ kết nối tới các kho lưu trữ sạch thuộc sở hữu của tuandoan2812
           git remote add tdnative https://github.com/tuandoan2812/TDnative.git
           git fetch tdnative android
-
-          BASE_SHA=$(git rev-parse HEAD)
-          BRANCH_NAME="sync/tdnative-${GITHUB_RUN_NUMBER}"
 
           if [ "$SYNC_MODE" != "push_android" ]; then
             git checkout -b "$BRANCH_NAME"
           fi
 
+          # 2. Gộp toàn bộ cập nhật lõi Vulkan / UI / Host mới nhất từ TDnative
           if [ "$SYNC_MODE" = "cherry_pick" ]; then
             if [ -z "$COMMITS_INPUT" ]; then
               echo "::error::Bạn đã chọn cherry_pick nhưng chưa nhập mã commit từ TDnative."
@@ -91,7 +116,7 @@ jobs:
                     git add "$F"
                     ;;
                   android/app/build.gradle|android/app/src/main/java/dev/nxnative/android/Updater.java|android/app/gradle.properties|README.md|docs/*|dm/games/*)
-                    echo "[auto-resolve] Nhận bản Android từ TDnative cho file trùng lặp (foxstream_sync.py sẽ rebrand & gộp danh sách game ngay sau đó): $F"
+                    echo "[auto-resolve] Nhận bản Android mới nhất từ TDnative (foxstream_sync.py sẽ rebrand & gộp danh sách game ngay sau đó): $F"
                     if git cat-file -e ":3:$F" 2>/dev/null; then
                       git checkout --theirs -- "$F"
                       git add "$F"
@@ -118,14 +143,51 @@ jobs:
             git rm -f .github/workflows/sync_banana.yml
           fi
 
-          python3 scripts/foxstream_sync.py --rebrand --enable-from "$BASE_SHA" --sync-games --sync-chain
+          SYNC_ARGS=(--rebrand --tdnative-ref tdnative/android --reconcile-tdnative)
+
+          # 3. Tự động thu hoạch hồ sơ game Switch 1 (có sẵn shader_map.tsv) từ tuandoan2812/peanuts_custom (dev)
+          if [ "$HARVEST_PEANUTS" = "true" ]; then
+            if git ls-remote --exit-code https://github.com/tuandoan2812/peanuts_custom.git refs/heads/dev >/dev/null 2>&1; then
+              git remote add peanuts https://github.com/tuandoan2812/peanuts_custom.git
+              git fetch --depth=1 peanuts dev
+              SYNC_ARGS+=(--harvest-peanuts peanuts/dev)
+            else
+              echo "::warning::Không tìm thấy nhánh dev trên tuandoan2812/peanuts_custom — bỏ qua bước thu hoạch Peanuts."
+            fi
+          fi
+
+          # 4. Tự động thu hoạch hồ sơ game Switch 2 (0400*) mới nhất từ tuandoan2812/nxnative_custom (main)
+          if [ "$HARVEST_NX_SW2" = "true" ]; then
+            if git ls-remote --exit-code https://github.com/tuandoan2812/nxnative_custom.git refs/heads/main >/dev/null 2>&1; then
+              git remote add nxcustom https://github.com/tuandoan2812/nxnative_custom.git
+              git fetch --depth=1 nxcustom main
+              SYNC_ARGS+=(--harvest-nxnative nxcustom/main)
+            else
+              echo "::warning::Không tìm thấy nhánh main trên tuandoan2812/nxnative_custom — bỏ qua bước thu hoạch Switch 2."
+            fi
+          fi
+
+          SYNC_ARGS+=(--enable-from "$START_HEAD" --sync-games --sync-chain)
+          python3 scripts/foxstream_sync.py "${SYNC_ARGS[@]}"
 
           if [ -n "$(git status --porcelain)" ]; then
             git add -A
-            git commit -m "foxstream: apply FoxStream branding and sync tables"
+            git commit -m "foxstream: auto-sync TDnative + harvest clean game profiles & tables"
           fi
 
-          python3 -m unittest dm/tools/tests/test_android_games.py dm/tools/tests/test_android_update.py
+          # 5. Tự động kiểm thử toàn diện trước khi đẩy lên nhánh chính
+          python3 -m unittest \
+            dm/tools/tests/test_android_games.py \
+            dm/tools/tests/test_android_readiness.py \
+            dm/tools/tests/test_android_recommend.py \
+            dm/tools/tests/test_patches.py \
+            dm/tools/tests/test_android_update.py
+
+          END_HEAD=$(git rev-parse HEAD)
+          if [ "$START_HEAD" = "$END_HEAD" ]; then
+            echo "=== FoxStream đã ở trạng thái mới nhất (không có thay đổi mới từ 3 kho sạch) ==="
+            exit 0
+          fi
 
           if [ "$SYNC_MODE" = "push_android" ]; then
             git push origin android
@@ -134,6 +196,6 @@ jobs:
             gh pr create \
               --base android \
               --head "$BRANCH_NAME" \
-              --title "sync(TDnative): cập nhật từ kho sạch tuandoan2812/TDnative (#${GITHUB_RUN_NUMBER})" \
-              --body "Đồng bộ từ kho lưu trữ sạch **tuandoan2812/TDnative** (chế độ: \`$SYNC_MODE\`)."
+              --title "sync(foxstream): tự động đồng bộ 3 kho sạch (#${GITHUB_RUN_NUMBER})" \
+              --body "Đồng bộ tự động từ **tuandoan2812/TDnative**, **tuandoan2812/peanuts_custom** và **tuandoan2812/nxnative_custom**."
           fi
