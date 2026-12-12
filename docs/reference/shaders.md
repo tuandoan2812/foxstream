@@ -2395,3 +2395,10 @@ The opcode fixtures exercise these forms and check the emitted SPIR-V.
 - **Cause:** The bundle reader decompressed every block and kept every node, including audio and texture payloads the shader reader later dropped.
 - **Fix:** Read the bundle index and probe each node's serialized-file header before materializing its contents. Uncompressed and LZ4 blocks are read on demand, while LZMA is decompressed in chunks.
 - **Found on:** Ori and the Blind Forest: Definitive Edition, documented in [Peanuts Native #2616](https://github.com/igawa6/peanuts-native/pull/2616).
+
+### Resuming shader discovery can exhaust memory
+
+- **Symptom:** Prepare runs out of memory while resuming a shader split with many large archive jobs already scanned.
+- **Cause:** Cache loading retains the payloads of every finished job. The split also accumulates all worker results before choosing one entry per shader key.
+- **Fix:** Keep checkpoint locations in the cache index, read their payloads on demand, and merge ordered results as they arrive. Limit how many worker batches can be in flight.
+- **Found on:** Large shader splits on 8 GB Android devices, documented in [Peanuts Native #2461](https://github.com/igawa6/peanuts-native/pull/2461).
