@@ -26,6 +26,7 @@ mem_reserve	0x270000000
 mem_alias	0x10000000
 mem_stack	0x10000000
 app_pool	0x240000000
+mem_used	0x5800000
 sys_resource	0x0
 
 # ---- Shader split ----

@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The banana's silhouette for themed (monochrome) icons: only the alpha counts -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FFFFFFFF" android:pathData="M66,30 C80,42 80,68 58,79 C47,84 35,82 28,75 C26.8,74 27,72.6 28.6,72.3 L30.5,72.5 C48,73 63,58 60,32 Z" />
-    <path android:fillColor="#FFFFFFFF" android:pathData="M60,32 L59.5,25 C59.4,23.6 60.3,22.8 61.6,22.9 L64,23.2 C65,23.4 65.5,24.2 65.5,25.2 L66,30 Z" />
+<!-- FoxStream Kitsune monochrome silhouette for Android 13+ themed icons -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M54,34 C55.5,34 57,34.2 58.4,34.5 L75,25 L77.2,45.2 C79.8,48.6 81.3,52.6 82,57 C84,65 74,73 54,81 C34,73 24,65 26,57 C26.7,52.6 28.2,48.6 30.8,45.2 L33,25 L49.6,34.5 C51,34.2 52.5,34 54,34 Z M35.5,44.5 L36.2,32.5 L45.5,39 Z M72.5,44.5 L71.8,32.5 L62.5,39 Z M50,66.5 L58,66.5 L54,71.5 Z M28,60 Q41,56 49.5,67 L47.5,68.5 Q40,59 28,62.5 Z M80,60 Q67,56 58.5,67 L60.5,68.5 Q68,59 80,62.5 Z" />
 </vector>

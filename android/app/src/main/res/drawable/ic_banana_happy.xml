@@ -1,19 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The icon's banana (ic_banana.xml) with a small happy face: the launcher's header and its empty game list. Original art, 108 x 108 like the icon -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FFFFD43B" android:pathData="M66,30 C80,42 80,68 58,79 C47,84 35,82 28,75 C27.5,73.5 28.5,72.5 30.5,72.5 C48,73 63,58 60,32 Z" />
-    <path android:fillColor="#FFF2B705" android:pathData="M66,30 C80,42 80,68 58,79 C47,84 35,82 28,75 C40,78 54,76 64,66 C72,56 72,42 66,30 Z" />
-    <path android:fillColor="#FFFFE98A" android:pathData="M60.5,36 C62,52 54,66 38,71.5 C52,70 61,56 60.5,36 Z" />
-    <path android:fillColor="#FF6B4423" android:pathData="M60,32 L59.5,25 C59.4,23.6 60.3,22.8 61.6,22.9 L64,23.2 C65,23.4 65.5,24.2 65.5,25.2 L66,30 Z" />
-    <path android:fillColor="#FF4A2E17" android:pathData="M28,75 C26.8,74 27,72.6 28.6,72.3 L30.8,72.4 L31.4,75.6 C30.2,76 28.9,75.8 28,75 Z" />
-    <!-- cheeks -->
-    <path android:fillColor="#66F27A5E" android:pathData="M62.3,54.6 a1.9,1.5 0 1,0 3.8,0 a1.9,1.5 0 1,0 -3.8,0 Z" />
-    <path android:fillColor="#66F27A5E" android:pathData="M72.6,57.4 a1.9,1.5 0 1,0 3.8,0 a1.9,1.5 0 1,0 -3.8,0 Z" />
-    <!-- eyes, with a tiny shine -->
-    <path android:fillColor="#FF4A2E17" android:pathData="M64.6,50 a1.8,2 0 1,0 3.6,0 a1.8,2 0 1,0 -3.6,0 Z" />
-    <path android:fillColor="#FF4A2E17" android:pathData="M70.8,51.8 a1.8,2 0 1,0 3.6,0 a1.8,2 0 1,0 -3.6,0 Z" />
-    <path android:fillColor="#FFFFFFFF" android:pathData="M66.2,49.2 a0.6,0.6 0 1,0 1.2,0 a0.6,0.6 0 1,0 -1.2,0 Z" />
-    <path android:fillColor="#FFFFFFFF" android:pathData="M72.4,51 a0.6,0.6 0 1,0 1.2,0 a0.6,0.6 0 1,0 -1.2,0 Z" />
-    <!-- smile -->
-    <path android:strokeColor="#FF4A2E17" android:strokeWidth="1.3" android:strokeLineCap="round" android:fillColor="#00000000" android:pathData="M66.4,55.2 Q68.8,58.9 72.2,57.2" />
+<!-- FoxStream Kitsune mascot (108 x 108, strictly inside the 66 dp adaptive icon safe circle) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- outer pointed fox ears -->
+    <path android:fillColor="#FFC81E51" android:pathData="M31,50 L33,25 L50,37 Z" />
+    <path android:fillColor="#FFC81E51" android:pathData="M77,50 L75,25 L58,37 Z" />
+    <!-- dark ear tips -->
+    <path android:fillColor="#FF4C1238" android:pathData="M33,25 L31.8,35.5 L40.5,30.3 Z" />
+    <path android:fillColor="#FF4C1238" android:pathData="M75,25 L76.2,35.5 L67.5,30.3 Z" />
+    <!-- warm cream inner ear tufts -->
+    <path android:fillColor="#FFFFF2F7" android:pathData="M35.5,45 L36.2,32 L46,39 Z" />
+    <path android:fillColor="#FFFFF2F7" android:pathData="M72.5,45 L71.8,32 L62,39 Z" />
+    <!-- main fox head & fluffy cheek ruffs -->
+    <path android:fillColor="#FFFF3B6B" android:pathData="M54,34 C68,34 79,43 82,57 C84,65 74,73 54,81 C34,73 24,65 26,57 C29,43 40,34 54,34 Z" />
+    <!-- forehead blaze highlight -->
+    <path android:fillColor="#FFFF7EA0" android:pathData="M54,36.5 L60,44 L54,53 L48,44 Z" />
+    <!-- two-tone cream cheek & chin mask -->
+    <path android:fillColor="#FFFFF2F7" android:pathData="M26.8,59.5 Q40,56.5 54,67.5 Q68,56.5 81.2,59.5 C79,69 69,75 54,81 C39,75 29,69 26.8,59.5 Z" />
+    <!-- fox nose + shine -->
+    <path android:fillColor="#FF221024" android:pathData="M49.8,66.5 Q54,65.2 58.2,66.5 Q56.5,70.2 54,71.5 Q51.5,70.2 49.8,66.5 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M51.8,67.3 a1.2,0.6 0 1,0 2.4,0 a1.2,0.6 0 1,0 -2.4,0 Z" />
+    <!-- rosy cheeks -->
+    <path android:fillColor="#88FF6FA5" android:pathData="M32.9,63.5 a3.6,2.1 0 1,0 7.2,0 a3.6,2.1 0 1,0 -7.2,0 Z" />
+    <path android:fillColor="#88FF6FA5" android:pathData="M67.9,63.5 a3.6,2.1 0 1,0 7.2,0 a3.6,2.1 0 1,0 -7.2,0 Z" />
+    <!-- expressive fox eyes + starlight catchlights -->
+    <path android:fillColor="#FF221024" android:pathData="M40.3,54.8 a2.9,3.3 0 1,0 5.8,0 a2.9,3.3 0 1,0 -5.8,0 Z" />
+    <path android:fillColor="#FF221024" android:pathData="M61.9,54.8 a2.9,3.3 0 1,0 5.8,0 a2.9,3.3 0 1,0 -5.8,0 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M41.9,53.5 a1.0,1.0 0 1,0 2.0,0 a1.0,1.0 0 1,0 -2.0,0 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M63.5,53.5 a1.0,1.0 0 1,0 2.0,0 a1.0,1.0 0 1,0 -2.0,0 Z" />
+    <!-- confident kitsune smile -->
+    <path android:strokeColor="#FF221024" android:strokeWidth="1.6" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" android:pathData="M48.8,73.0 Q51.4,75.8 54.0,73.2 Q56.6,75.8 59.2,73.0" />
 </vector>

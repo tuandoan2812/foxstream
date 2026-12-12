@@ -37,6 +37,7 @@ final class DriverFetch {
 
     /** The one list of driver repositories: { GitHub owner/name, label } */
     static final String[][] REPOS = {
+        {"tuandoan2812/Adreno-Tools-Drivers", "FoxStream Custom Turnip A8xx (tuandoan2812)"},
         {"MrPurple666/purple-turnip", "Mr. Purple Turnip"},
         {"K11MCH1/AdrenoToolsDrivers", "KIMCHI Turnip"},
         {"whitebelyash/freedreno_turnip-CI", "whitebelyash Turnip CI"},
