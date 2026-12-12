@@ -83,7 +83,7 @@
 # Memory: the shaders are deduplicated by key as they are found (Shaders), and a large compressed container is inflated into a temporary file rather than memory (idrk_shaders); a file of
 #   RomFS over LARGE bytes prints 'progress: <done>/<total> <n>%' as it is read, when the scan runs in this process (J=1)
 # Pair table: (vertex key, pixel key) of every BNSH variation (every Unity program); dmsh_build uses it to give vertex shaders the outputs their pixel shaders read but they do not write (see dmsh_build.py vs_pad)
-import base64, collections, concurrent.futures as cf, ctypes, functools, glob, hashlib, json, os, pickle, posixpath, re, struct, subprocess, sys, time, zlib
+import base64, collections, concurrent.futures as cf, ctypes, functools, glob, hashlib, io, json, os, pickle, posixpath, re, struct, subprocess, sys, time, zlib
 from contextlib import contextmanager, nullcontext
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../../tools'))
 from typing import NoReturn
@@ -4288,12 +4288,10 @@ def unity_asset(d):
     if d[8:11] == b'\0\0\0' and unityfs.is_serialized(d): return d
     return None
 
-def unity_shaders(d, label, out, trees):
-    """Shaders and compute shaders in a UnityFS bundle or serialized file → out and legacy pass pairs; raises NoTree when no type tree is available"""
+def unity_shaders_iter(sers, label, out, trees):
     import unityfs
     if COMMON is None: red(f'{label}: a Unity asset, but main has no Unity common string table')
     pairs = set(); empty = []   # the subprograms without code (below)
-    sers = unityfs.bundle_files(d) if d[:8] == unityfs.UNITYFS else [('', d)]
     for node, x in sers:
         if not unityfs.is_serialized(x): continue
         for cid, pid, o in unityfs.serialized_objects(x, COMMON, {unityfs.CLASS_SHADER}, trees):
@@ -4314,6 +4312,15 @@ def unity_shaders(d, label, out, trees):
         out.extend(unity_text_glslc(x, f'{label}{":" + node if node else ""}'))
     if empty: print(f'unity shaders: {len(empty)} subprogram(s) without code left out (first: {empty[0]})', flush=True)   # counted, not silent
     return pairs
+
+def unity_shaders(d, label, out, trees):
+    """Read the shaders in a bundle or serialized asset and return legacy pass pairs."""
+    import unityfs
+    if d[:8] == unityfs.UNITYFS:
+        stream = d if hasattr(d, 'read') else io.BytesIO(d)
+        return unity_shaders_iter(unityfs.iter_bundle_files(stream, only_serialized=True), label, out, trees)
+    return unity_shaders_iter([('', d)], label, out, trees)
+
 
 def unity_text_glslc(x, base):
     """Whole GLSLC outputs that a game keeps in a TextAsset of a serialized file → [(where, stage, control, code)]. FINAL FANTASY CRYSTAL CHRONICLES Remastered Edition (Unity 2018.4.2f1)
@@ -5334,7 +5341,7 @@ def scan_file_in(args):
                         return rel, uniq_keys(found), var_pairs(found), trees
     large = head[:4] != ZSTD_MAGIC and LARGE_LOCK is not None and os.path.getsize(path) >= LARGE_FILE
     if large: LARGE_LOCK.acquire()
-    try: return scan_whole(path, rel, head, found, trees)
+    try: return scan_whole(path, rel, head, found, trees, job=args)
     finally:
         if large: LARGE_LOCK.release()
 
@@ -5392,13 +5399,25 @@ def scan_input(path, rel, head):
             with mapped_blob(stream) as data: yield data
 
 
-def scan_whole(path, rel, head, found, trees):
+def scan_whole(path, rel, head, found, trees, *, job=None):
+    job = job if job is not None else (path, rel)
+    if head[:8] == b'UnityFS\0':
+        import unityfs
+        with open(path, 'rb') as stream:
+            return scan_unity(job, rel, found, trees, unityfs.iter_bundle_files(stream, only_serialized=True))
     with scan_input(path, rel, head) as data:
         if head[:3] == b'\x1f\x8b\x08': head = data[:16]
-        return scan_whole_data(path, rel, head, found, trees, data)
+        return scan_whole_data(path, rel, head, found, trees, data, job)
 
 
-def scan_whole_data(path, rel, head, found, trees, d):
+def scan_unity(job, rel, found, trees, assets):
+    import unityfs
+    try: pairs = unity_shaders_iter(assets, '/' + rel, found, trees if not TREES else dict(TREES))
+    except unityfs.NoTree: return rel, {}, set(), deferred_unity(job, trees)
+    return rel, uniq_keys(found), var_pairs(found) | {(a, b, 'prog') for a, b in pairs}, trees
+
+
+def scan_whole_data(path, rel, head, found, trees, d, job):
     if d[:4] == b'SHN!':
         found += shn_shaders(d, '/' + rel)
         return rel, uniq_keys(found), var_pairs(found), trees
@@ -5432,7 +5451,7 @@ def scan_whole_data(path, rel, head, found, trees, d):
     if (asset := unity_asset(d)) is not None:
         import unityfs
         try: pairs = unity_shaders(asset, '/' + rel, found, trees if not TREES else dict(TREES))
-        except unityfs.NoTree: return rel, {}, set(), deferred_unity(args, trees)
+        except unityfs.NoTree: return rel, {}, set(), deferred_unity(job, trees)
         return rel, uniq_keys(found), var_pairs(found) | {(a, b, 'prog') for a, b in pairs}, trees
     elif not may_hold_shaders(d): return rel, {}, set(), {}
     else:
