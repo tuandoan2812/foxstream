@@ -76,6 +76,11 @@ class Registry(unittest.TestCase):
                 self.assertEqual(sorted(oid >> 8 for oid in rows), [0, 1], p)   # the frame's start and the submit (mtf_speed.c GATE_FRAME, GATE_SUBMIT)
 
     def test_entry_forms(self):
+        tables = {
+            'CUTS', 'OBS', 'FRAME_STEP', 'STUBS', 'CAPABILITIES', 'MATCH_CUTS',
+            'MATCH_FRAME_STEP', 'MATCH_STUBS', 'BINDING', 'VARIANT_CUTS', 'NATIVE_UE_MALLOC',
+        }
+        allowed = tables | set(dir(__import__('nso_asm')))
         for p, m in MODS.items():
             for bid, cuts in getattr(m, 'CUTS', {}).items():
                 self.assertRegex(bid, r'^[0-9a-f]{32}$')
@@ -91,8 +96,8 @@ class Registry(unittest.TestCase):
                 self.assertRegex(bid, r'^[0-9a-f]{32}$')
                 self.assertEqual(len(names), len(set(names)))
                 for name in names: self.assertRegex(name, r'^[A-Z][A-Z0-9_]*$')
-            self.assertFalse({k for k in vars(m) if k.isupper() and not k.startswith('_') and k not in ('CUTS', 'OBS', 'FRAME_STEP', 'STUBS', 'CAPABILITIES', 'MATCH_CUTS', 'MATCH_FRAME_STEP', 'MATCH_STUBS', 'BINDING', 'VARIANT_CUTS')} - set(dir(__import__('nso_asm'))),
-                             f'{p}: a table patch_nso.py does not read')
+            unknown = {k for k in vars(m) if k.isupper() and not k.startswith('_')} - allowed
+            self.assertFalse(unknown, f'{p}: a table patch_nso.py does not read')
             # every patch file states each patch's binding (docs_patches.py "Binding"), and no goal is tighter than the binding now
             self.assertTrue(getattr(m, 'BINDING', None), f'{p}: no BINDING (docs/agents/game-patches.md, "Binding")')
             for e in m.BINDING: self.assertIsNone(docs_patches.binding_error(e, own=p.name == 'patches.py'), f'{p}')
