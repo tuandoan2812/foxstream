@@ -1415,6 +1415,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - (Android) draws of one program stay missing for the whole run; the log has `[RED] vk: shader <key> (program stage N) is not in the shader library` and `[shaders-missing] <key><TAB><stage>`, and `missing_shaders.tsv` in the game's temp folder lists the key. → [A game asked for a shader its library lacks (Android)](../reference/shaders.md#a-game-asked-for-a-shader-its-library-lacks-android)
 - A file mod's models or effects are missing and the log says the shader is not in the shader library. → [A RomFS mod adds shaders absent from the game library](../reference/shaders.md#a-romfs-mod-adds-shaders-absent-from-the-game-library)
 - a compute shader has a 32-element storage-image array in set 0, and a binding dump shows every element unbound. → [Vulkan storage-image arrays with a handle in a compute uniform buffer](../reference/shaders.md#vulkan-storage-image-arrays-with-a-handle-in-a-compute-uniform-buffer)
+- A shader scan can be killed while preparing a Unity game with a multi-gigabyte bundle. → [Large UnityFS bundles exhaust memory during Prepare](../reference/shaders.md#large-unityfs-bundles-exhaust-memory-during-prepare)
 
 ## Cheats on a Switch
 

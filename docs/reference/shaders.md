@@ -2388,3 +2388,10 @@ The opcode fixtures exercise these forms and check the emitted SPIR-V.
 - **Candidate fix:** Vulkan replay verifies that every access uses the same fixed word of the same dispatch uniform buffer. It binds that word's image at the element selected by the shader, records the GPU write, and leaves accesses it cannot prove on their existing path. On-device testing confirmed the bindings. The image change alone did not resolve the device loss.
 - **Storage texel buffers:** With one proven uniform handle, replay can lower the array to a scalar descriptor and use the registered texel buffer. The integer image rewrite preserves the values stored by a workgroup-count producer. Shaders that read multiple handle offsets still need separate translation.
 - **Found on:** [Stellar Blade Complete Edition](../../dm/games/0400341027E14000/README.md).
+
+### Large UnityFS bundles exhaust memory during Prepare
+
+- **Symptom:** A shader scan can be killed while preparing a Unity game with a multi-gigabyte bundle.
+- **Cause:** The bundle reader decompressed every block and kept every node, including audio and texture payloads the shader reader later dropped.
+- **Fix:** Read the bundle index and probe each node's serialized-file header before materializing its contents. Uncompressed and LZ4 blocks are read on demand, while LZMA is decompressed in chunks.
+- **Found on:** Ori and the Blind Forest: Definitive Edition, documented in [Peanuts Native #2616](https://github.com/igawa6/peanuts-native/pull/2616).
