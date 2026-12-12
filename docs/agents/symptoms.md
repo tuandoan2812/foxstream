@@ -317,6 +317,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - every save slot shows NO DATA and `Play Time 0 mins`, right after "Save was successful" and with a save imported from elsewhere, though the files are there and a commit is logged. Reopening the save screen reads no save file (`DM_FS=1`). The terms of service come back at every boot, since the system data save is refused too. → [File system calls are service requests](../reference/threads.md#file-system-calls-are-service-requests)
 - SDK 22 mutexes hang or abort under contention. → [Fix SDK 22 thread handles and mutex arbitration](../reference/threads.md#fix-sdk-22-thread-handles-and-mutex-arbitration)
 - Pokémon Legends: Arceus 1.1.1 can stop loading after the Arceus dialogue, with a guest thread retrying an exclusive store indefinitely. → [A stack spill clears an exclusive exchange's reservation](../reference/threads.md#a-stack-spill-clears-an-exclusive-exchanges-reservation)
+- Touching the screen aborts the game in `CheckJNI::NewStringUTF` from MediaTek's `boostfwk`. → [A touch aborts the game on some MediaTek devices](../reference/threads.md#a-touch-aborts-the-game-on-some-mediatek-devices)
 
 ## Services and SDK calls
 
