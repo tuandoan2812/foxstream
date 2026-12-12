@@ -1,0 +1,26 @@
+# ==============================================================================
+# DANH SÁCH GAME CÁ NHÂN SIÊU NHẸ (Dùng cho chế độ build: personal_fast)
+# ==============================================================================
+# Cách dùng:
+# - Mỗi dòng điền 1 mã Title ID (16 ký tự Hex). Có thể ghi chú tên game sau dấu #
+# - Khi chọn game_scope = personal_fast trong Build APK & Release, GitHub chỉ
+#   biên dịch đúng các game trong danh sách này -> APK cực nhẹ, build chỉ 2-3 phút!
+# - Bạn có thể bấm biểu tượng cây bút (Edit) ngay trên web GitHub để thêm/bớt bất cứ lúc nào.
+
+# --- Switch 2 nổi bật ---
+040074A01BF12000  # Donkey Kong Bananza (Game mặc định bắt buộc giữ đầu danh sách)
+0400341027E14000  # Stellar Blade Complete Edition (Switch 2)
+0400F5802371E000  # ELDEN RING Tarnished Edition (Switch 2)
+040041E0212AE000  # Mario Kart World (Switch 2)
+0400C3F00006E000  # The Legend of Zelda: Ocarina of Time (Switch 2)
+040015100B514001  # Super Mario Bros. Wonder - Switch 2 Edition
+0400F2C0115B6001  # The Legend of Zelda: Tears of the Kingdom - Switch 2 Edition
+
+# --- Switch 1 yêu thích ---
+01007EF00011E000  # The Legend of Zelda: Breath of the Wild
+0100F2C0115B6000  # The Legend of Zelda: Tears of the Kingdom
+0100000000010000  # Super Mario Odyssey
+01001F5010DFA000  # Pokemon Legends: Arceus
+0100000011D90000  # Pokemon Brilliant Diamond
+0100152000022000  # Mario Kart 8 Deluxe
+0100210019428000  # Prince of Persia: The Lost Crown
