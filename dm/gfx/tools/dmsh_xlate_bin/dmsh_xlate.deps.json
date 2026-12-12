@@ -19,7 +19,8 @@
         "runtime": {
           "lib/net9.0/Gommon.dll": {
             "assemblyVersion": "2.8.1.2",
-            "fileVersion": "2.8.1.2"
+            "fileVersion": "2.8.1.2",
+            "localPath": "Gommon.dll"
           }
         }
       },
@@ -82,7 +83,8 @@
         "runtime": {
           "lib/net10.0/Humanizer.dll": {
             "assemblyVersion": "3.0.0.0",
-            "fileVersion": "3.0.10.37104"
+            "fileVersion": "3.0.10.37104",
+            "localPath": "Humanizer.dll"
           }
         }
       },
@@ -92,7 +94,8 @@
         },
         "resources": {
           "lib/net10.0/af/Humanizer.resources.dll": {
-            "locale": "af"
+            "locale": "af",
+            "localPath": "af/Humanizer.resources.dll"
           }
         }
       },
@@ -102,7 +105,8 @@
         },
         "resources": {
           "lib/net10.0/ar/Humanizer.resources.dll": {
-            "locale": "ar"
+            "locale": "ar",
+            "localPath": "ar/Humanizer.resources.dll"
           }
         }
       },
@@ -112,7 +116,8 @@
         },
         "resources": {
           "lib/net10.0/az/Humanizer.resources.dll": {
-            "locale": "az"
+            "locale": "az",
+            "localPath": "az/Humanizer.resources.dll"
           }
         }
       },
@@ -122,7 +127,8 @@
         },
         "resources": {
           "lib/net10.0/bg/Humanizer.resources.dll": {
-            "locale": "bg"
+            "locale": "bg",
+            "localPath": "bg/Humanizer.resources.dll"
           }
         }
       },
@@ -132,7 +138,8 @@
         },
         "resources": {
           "lib/net10.0/bn/Humanizer.resources.dll": {
-            "locale": "bn"
+            "locale": "bn",
+            "localPath": "bn/Humanizer.resources.dll"
           }
         }
       },
@@ -142,7 +149,8 @@
         },
         "resources": {
           "lib/net10.0/ca/Humanizer.resources.dll": {
-            "locale": "ca"
+            "locale": "ca",
+            "localPath": "ca/Humanizer.resources.dll"
           }
         }
       },
@@ -152,7 +160,8 @@
         },
         "resources": {
           "lib/net10.0/cs/Humanizer.resources.dll": {
-            "locale": "cs"
+            "locale": "cs",
+            "localPath": "cs/Humanizer.resources.dll"
           }
         }
       },
@@ -162,7 +171,8 @@
         },
         "resources": {
           "lib/net10.0/da/Humanizer.resources.dll": {
-            "locale": "da"
+            "locale": "da",
+            "localPath": "da/Humanizer.resources.dll"
           }
         }
       },
@@ -172,7 +182,8 @@
         },
         "resources": {
           "lib/net10.0/de/Humanizer.resources.dll": {
-            "locale": "de"
+            "locale": "de",
+            "localPath": "de/Humanizer.resources.dll"
           }
         }
       },
@@ -182,7 +193,8 @@
         },
         "resources": {
           "lib/net10.0/el/Humanizer.resources.dll": {
-            "locale": "el"
+            "locale": "el",
+            "localPath": "el/Humanizer.resources.dll"
           }
         }
       },
@@ -192,7 +204,8 @@
         },
         "resources": {
           "lib/net10.0/es/Humanizer.resources.dll": {
-            "locale": "es"
+            "locale": "es",
+            "localPath": "es/Humanizer.resources.dll"
           }
         }
       },
@@ -202,7 +215,8 @@
         },
         "resources": {
           "lib/net10.0/fa/Humanizer.resources.dll": {
-            "locale": "fa"
+            "locale": "fa",
+            "localPath": "fa/Humanizer.resources.dll"
           }
         }
       },
@@ -212,7 +226,8 @@
         },
         "resources": {
           "lib/net10.0/fi/Humanizer.resources.dll": {
-            "locale": "fi"
+            "locale": "fi",
+            "localPath": "fi/Humanizer.resources.dll"
           }
         }
       },
@@ -222,7 +237,8 @@
         },
         "resources": {
           "lib/net10.0/fil/Humanizer.resources.dll": {
-            "locale": "fil"
+            "locale": "fil",
+            "localPath": "fil/Humanizer.resources.dll"
           }
         }
       },
@@ -232,7 +248,8 @@
         },
         "resources": {
           "lib/net10.0/fr/Humanizer.resources.dll": {
-            "locale": "fr"
+            "locale": "fr",
+            "localPath": "fr/Humanizer.resources.dll"
           }
         }
       },
@@ -242,7 +259,8 @@
         },
         "resources": {
           "lib/net10.0/he/Humanizer.resources.dll": {
-            "locale": "he"
+            "locale": "he",
+            "localPath": "he/Humanizer.resources.dll"
           }
         }
       },
@@ -252,7 +270,8 @@
         },
         "resources": {
           "lib/net10.0/hr/Humanizer.resources.dll": {
-            "locale": "hr"
+            "locale": "hr",
+            "localPath": "hr/Humanizer.resources.dll"
           }
         }
       },
@@ -262,7 +281,8 @@
         },
         "resources": {
           "lib/net10.0/hu/Humanizer.resources.dll": {
-            "locale": "hu"
+            "locale": "hu",
+            "localPath": "hu/Humanizer.resources.dll"
           }
         }
       },
@@ -272,7 +292,8 @@
         },
         "resources": {
           "lib/net10.0/hy/Humanizer.resources.dll": {
-            "locale": "hy"
+            "locale": "hy",
+            "localPath": "hy/Humanizer.resources.dll"
           }
         }
       },
@@ -282,7 +303,8 @@
         },
         "resources": {
           "lib/net10.0/id/Humanizer.resources.dll": {
-            "locale": "id"
+            "locale": "id",
+            "localPath": "id/Humanizer.resources.dll"
           }
         }
       },
@@ -292,7 +314,8 @@
         },
         "resources": {
           "lib/net10.0/is/Humanizer.resources.dll": {
-            "locale": "is"
+            "locale": "is",
+            "localPath": "is/Humanizer.resources.dll"
           }
         }
       },
@@ -302,7 +325,8 @@
         },
         "resources": {
           "lib/net10.0/it/Humanizer.resources.dll": {
-            "locale": "it"
+            "locale": "it",
+            "localPath": "it/Humanizer.resources.dll"
           }
         }
       },
@@ -312,7 +336,8 @@
         },
         "resources": {
           "lib/net10.0/ja/Humanizer.resources.dll": {
-            "locale": "ja"
+            "locale": "ja",
+            "localPath": "ja/Humanizer.resources.dll"
           }
         }
       },
@@ -322,7 +347,8 @@
         },
         "resources": {
           "lib/net10.0/ko/Humanizer.resources.dll": {
-            "locale": "ko"
+            "locale": "ko",
+            "localPath": "ko/Humanizer.resources.dll"
           }
         }
       },
@@ -332,7 +358,8 @@
         },
         "resources": {
           "lib/net10.0/ku/Humanizer.resources.dll": {
-            "locale": "ku"
+            "locale": "ku",
+            "localPath": "ku/Humanizer.resources.dll"
           }
         }
       },
@@ -342,7 +369,8 @@
         },
         "resources": {
           "lib/net10.0/lb/Humanizer.resources.dll": {
-            "locale": "lb"
+            "locale": "lb",
+            "localPath": "lb/Humanizer.resources.dll"
           }
         }
       },
@@ -352,7 +380,8 @@
         },
         "resources": {
           "lib/net10.0/lt/Humanizer.resources.dll": {
-            "locale": "lt"
+            "locale": "lt",
+            "localPath": "lt/Humanizer.resources.dll"
           }
         }
       },
@@ -362,7 +391,8 @@
         },
         "resources": {
           "lib/net10.0/lv/Humanizer.resources.dll": {
-            "locale": "lv"
+            "locale": "lv",
+            "localPath": "lv/Humanizer.resources.dll"
           }
         }
       },
@@ -372,7 +402,8 @@
         },
         "resources": {
           "lib/net10.0/ms/Humanizer.resources.dll": {
-            "locale": "ms"
+            "locale": "ms",
+            "localPath": "ms/Humanizer.resources.dll"
           }
         }
       },
@@ -382,7 +413,8 @@
         },
         "resources": {
           "lib/net10.0/mt/Humanizer.resources.dll": {
-            "locale": "mt"
+            "locale": "mt",
+            "localPath": "mt/Humanizer.resources.dll"
           }
         }
       },
@@ -392,7 +424,8 @@
         },
         "resources": {
           "lib/net10.0/nb/Humanizer.resources.dll": {
-            "locale": "nb"
+            "locale": "nb",
+            "localPath": "nb/Humanizer.resources.dll"
           }
         }
       },
@@ -402,7 +435,8 @@
         },
         "resources": {
           "lib/net10.0/nl/Humanizer.resources.dll": {
-            "locale": "nl"
+            "locale": "nl",
+            "localPath": "nl/Humanizer.resources.dll"
           }
         }
       },
@@ -412,7 +446,8 @@
         },
         "resources": {
           "lib/net10.0/pl/Humanizer.resources.dll": {
-            "locale": "pl"
+            "locale": "pl",
+            "localPath": "pl/Humanizer.resources.dll"
           }
         }
       },
@@ -422,7 +457,8 @@
         },
         "resources": {
           "lib/net10.0/pt/Humanizer.resources.dll": {
-            "locale": "pt"
+            "locale": "pt",
+            "localPath": "pt/Humanizer.resources.dll"
           }
         }
       },
@@ -432,7 +468,8 @@
         },
         "resources": {
           "lib/net10.0/pt-BR/Humanizer.resources.dll": {
-            "locale": "pt-BR"
+            "locale": "pt-BR",
+            "localPath": "pt-BR/Humanizer.resources.dll"
           }
         }
       },
@@ -442,7 +479,8 @@
         },
         "resources": {
           "lib/net10.0/ro/Humanizer.resources.dll": {
-            "locale": "ro"
+            "locale": "ro",
+            "localPath": "ro/Humanizer.resources.dll"
           }
         }
       },
@@ -452,7 +490,8 @@
         },
         "resources": {
           "lib/net10.0/ru/Humanizer.resources.dll": {
-            "locale": "ru"
+            "locale": "ru",
+            "localPath": "ru/Humanizer.resources.dll"
           }
         }
       },
@@ -462,7 +501,8 @@
         },
         "resources": {
           "lib/net10.0/sk/Humanizer.resources.dll": {
-            "locale": "sk"
+            "locale": "sk",
+            "localPath": "sk/Humanizer.resources.dll"
           }
         }
       },
@@ -472,7 +512,8 @@
         },
         "resources": {
           "lib/net10.0/sl/Humanizer.resources.dll": {
-            "locale": "sl"
+            "locale": "sl",
+            "localPath": "sl/Humanizer.resources.dll"
           }
         }
       },
@@ -482,7 +523,8 @@
         },
         "resources": {
           "lib/net10.0/sr/Humanizer.resources.dll": {
-            "locale": "sr"
+            "locale": "sr",
+            "localPath": "sr/Humanizer.resources.dll"
           }
         }
       },
@@ -492,7 +534,8 @@
         },
         "resources": {
           "lib/net10.0/sr-Latn/Humanizer.resources.dll": {
-            "locale": "sr-Latn"
+            "locale": "sr-Latn",
+            "localPath": "sr-Latn/Humanizer.resources.dll"
           }
         }
       },
@@ -502,7 +545,8 @@
         },
         "resources": {
           "lib/net10.0/sv/Humanizer.resources.dll": {
-            "locale": "sv"
+            "locale": "sv",
+            "localPath": "sv/Humanizer.resources.dll"
           }
         }
       },
@@ -512,7 +556,8 @@
         },
         "resources": {
           "lib/net10.0/th/Humanizer.resources.dll": {
-            "locale": "th"
+            "locale": "th",
+            "localPath": "th/Humanizer.resources.dll"
           }
         }
       },
@@ -522,7 +567,8 @@
         },
         "resources": {
           "lib/net10.0/tr/Humanizer.resources.dll": {
-            "locale": "tr"
+            "locale": "tr",
+            "localPath": "tr/Humanizer.resources.dll"
           }
         }
       },
@@ -532,7 +578,8 @@
         },
         "resources": {
           "lib/net10.0/uk/Humanizer.resources.dll": {
-            "locale": "uk"
+            "locale": "uk",
+            "localPath": "uk/Humanizer.resources.dll"
           }
         }
       },
@@ -542,7 +589,8 @@
         },
         "resources": {
           "lib/net10.0/uz-Cyrl-UZ/Humanizer.resources.dll": {
-            "locale": "uz-Cyrl-UZ"
+            "locale": "uz-Cyrl-UZ",
+            "localPath": "uz-Cyrl-UZ/Humanizer.resources.dll"
           }
         }
       },
@@ -552,7 +600,8 @@
         },
         "resources": {
           "lib/net10.0/uz-Latn-UZ/Humanizer.resources.dll": {
-            "locale": "uz-Latn-UZ"
+            "locale": "uz-Latn-UZ",
+            "localPath": "uz-Latn-UZ/Humanizer.resources.dll"
           }
         }
       },
@@ -562,7 +611,8 @@
         },
         "resources": {
           "lib/net10.0/vi/Humanizer.resources.dll": {
-            "locale": "vi"
+            "locale": "vi",
+            "localPath": "vi/Humanizer.resources.dll"
           }
         }
       },
@@ -572,7 +622,8 @@
         },
         "resources": {
           "lib/net10.0/zh-CN/Humanizer.resources.dll": {
-            "locale": "zh-CN"
+            "locale": "zh-CN",
+            "localPath": "zh-CN/Humanizer.resources.dll"
           }
         }
       },
@@ -582,7 +633,8 @@
         },
         "resources": {
           "lib/net10.0/zh-Hans/Humanizer.resources.dll": {
-            "locale": "zh-Hans"
+            "locale": "zh-Hans",
+            "localPath": "zh-Hans/Humanizer.resources.dll"
           }
         }
       },
@@ -592,7 +644,8 @@
         },
         "resources": {
           "lib/net10.0/zh-Hant/Humanizer.resources.dll": {
-            "locale": "zh-Hant"
+            "locale": "zh-Hant",
+            "localPath": "zh-Hant/Humanizer.resources.dll"
           }
         }
       },
@@ -600,7 +653,8 @@
         "runtime": {
           "lib/net6.0/Microsoft.IO.RecyclableMemoryStream.dll": {
             "assemblyVersion": "3.0.1.0",
-            "fileVersion": "3.0.1.0"
+            "fileVersion": "3.0.1.0",
+            "localPath": "Microsoft.IO.RecyclableMemoryStream.dll"
           }
         }
       },
@@ -611,7 +665,8 @@
         "runtime": {
           "lib/netstandard2.0/MsgPack.dll": {
             "assemblyVersion": "1.0.0.0",
-            "fileVersion": "1.0.228.0"
+            "fileVersion": "1.0.228.0",
+            "localPath": "MsgPack.dll"
           }
         }
       },
@@ -619,7 +674,8 @@
         "runtime": {
           "lib/netstandard2.0/System.CodeDom.dll": {
             "assemblyVersion": "4.0.0.0",
-            "fileVersion": "4.6.25519.3"
+            "fileVersion": "4.6.25519.3",
+            "localPath": "System.CodeDom.dll"
           }
         }
       },
