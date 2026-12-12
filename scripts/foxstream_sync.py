@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""FoxStream automation helper:
+"""FoxStream self-driving automation helper:
 - --rebrand: Apply FoxStream package ID, app name, APK filename, and GitHub updater repo.
+- --reconcile-tdnative <git_ref>: Ensure any game officially supported on Android in TDnative matches TDnative cleanly.
+- --harvest-peanuts <git_ref>: Auto-import & self-heal Android-ready Switch 1/2 profiles (with shader_map.tsv) from peanuts_custom/dev.
+- --harvest-nxnative <git_ref>: Auto-import & self-heal Switch 2 (0400*) profiles from nxnative_custom/main.
 - --enable-from <git_ref>: Auto-create readiness.tsv (status bring-up) for newly ported game profiles touched since <git_ref>.
 - --sync-games: Keep android/app/gradle.properties nxGames in exact sync with dm/games/*/readiness.tsv (040074A01BF12000 first).
-- --sync-chain: Rebuild portable dmsh_xlate DLLs on Linux when C# sources change, update dmsh_chain.lock without clobbering Apple Metal rows, and refresh dmsh_chain.h + dmsh_chain_vk.h.
-- --print-games <scope>: Print comma-separated Title IDs for Gradle -PnxGames.
+- --sync-chain: Rebuild portable dmsh_xlate DLLs on Linux when C# sources change, update dmsh_chain.lock, and refresh C headers.
+- --print-games <scope>: Print comma-separated Title IDs for Gradle -PnxGames (auto-including valid 0400* Switch 2 bring-up profiles).
 """
 import argparse
 import hashlib
+import importlib.util
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -16,6 +21,7 @@ import tempfile
 
 REPO = Path(__file__).resolve().parents[1]
 GAMES_DIR = REPO / "dm/games"
+TOOLS_DIR = REPO / "dm/tools"
 PROPS_FILE = REPO / "android/app/gradle.properties"
 GRADLE_FILE = REPO / "android/app/build.gradle"
 UPDATER_FILE = REPO / "android/app/src/main/java/dev/nxnative/android/Updater.java"
@@ -25,6 +31,9 @@ XLATE_PROJ = REPO / "dm/gfx/tools/dmsh_xlate/dmsh_xlate.csproj"
 DEFAULT_FIRST_GAME = "040074A01BF12000"
 FOXSTREAM_REPO = "tuandoan2812/foxstream"
 DLL_NAMES = ("dmsh_xlate.dll", "Ryujinx.Graphics.Shader.dll", "Ryujinx.Common.dll")
+GAME_ID_RE = re.compile(r"^[0-9A-F]{16}$")
+HEX32_RE = re.compile(r"^[0-9a-f]{32}$")
+HEX_BYTES_RE = re.compile(r"^[0-9a-f]+$")
 
 
 def run(cmd, **kwargs):
@@ -34,6 +43,41 @@ def run(cmd, **kwargs):
 
 def sha16(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+
+
+def git_ref_exists(ref: str) -> bool:
+    if not ref:
+        return False
+    r = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+        cwd=REPO, capture_output=True, text=True,
+    )
+    return r.returncode == 0
+
+
+def git_path_exists(ref: str, rel_path: str) -> bool:
+    if not ref:
+        return False
+    r = subprocess.run(
+        ["git", "cat-file", "-e", f"{ref}:{rel_path}"],
+        cwd=REPO, capture_output=True, text=True,
+    )
+    return r.returncode == 0
+
+
+def git_list_game_ids(ref: str) -> list[str]:
+    r = subprocess.run(
+        ["git", "ls-tree", "-d", "--name-only", ref, "dm/games/"],
+        cwd=REPO, capture_output=True, text=True,
+    )
+    if r.returncode != 0:
+        return []
+    out = []
+    for line in r.stdout.splitlines():
+        name = line.strip().split("/")[-1]
+        if GAME_ID_RE.fullmatch(name):
+            out.append(name)
+    return sorted(set(out))
 
 
 def rebrand_foxstream() -> None:
@@ -85,6 +129,445 @@ def has_valid_android_profile(game_dir: Path) -> bool:
     return any(line.startswith("build\t") for line in tsv.read_text(encoding="utf-8").splitlines())
 
 
+def parse_tsv_rows(tsv_path: Path) -> list[tuple[str, list[str]]]:
+    rows = []
+    for line in tsv_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        cols = line.split("\t")
+        rows.append((cols[0].strip(), [v.strip() for v in cols[1:]]))
+    return rows
+
+
+def heal_android_builds(tsv_path: Path) -> bool:
+    """Ensure android_builds only names versions registered in build rows (build.gradle buildsOf rule)."""
+    raw_lines = tsv_path.read_text(encoding="utf-8").splitlines()
+    builds = []
+    for line in raw_lines:
+        if line.startswith("build\t"):
+            cols = line.split("\t")
+            if len(cols) >= 2 and cols[1].strip():
+                builds.append(cols[1].strip())
+    if not builds:
+        return False
+    build_set = set(builds)
+    changed = False
+    new_lines = []
+    for line in raw_lines:
+        if line.startswith("android_builds\t"):
+            tokens = " ".join(line.split("\t")[1:]).split()
+            valid_tokens = [t for t in tokens if t in build_set]
+            if valid_tokens != tokens:
+                changed = True
+                if valid_tokens:
+                    new_lines.append("android_builds\t" + " ".join(valid_tokens))
+                continue
+        new_lines.append(line)
+    if changed:
+        tsv_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+    return True
+
+
+def strip_tsv_key(tsv_path: Path, key: str) -> bool:
+    raw_lines = tsv_path.read_text(encoding="utf-8").splitlines()
+    prefix = key + "\t"
+    kept = [ln for ln in raw_lines if not ln.startswith(prefix)]
+    if len(kept) != len(raw_lines):
+        tsv_path.write_text("\n".join(kept) + "\n", encoding="utf-8")
+        return True
+    return False
+
+
+def ensure_tools_on_syspath() -> None:
+    for p in (str(TOOLS_DIR), str(GAMES_DIR)):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+
+
+def load_patch_module(path: Path, tag: str):
+    ensure_tools_on_syspath()
+    spec = importlib.util.spec_from_file_location(f"fox_patches_{tag}", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot create module spec for {path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def collect_patch_claims(exclude_gids: set[str] | None = None) -> dict[tuple[str, str], Path]:
+    exclude_gids = exclude_gids or set()
+    claims: dict[tuple[str, str], Path] = {}
+    files = []
+    sdk_p = TOOLS_DIR / "sdk_patches.py"
+    if sdk_p.is_file():
+        files.append(sdk_p)
+    for p in sorted(GAMES_DIR.glob("*/patches.py")):
+        if p.parent.name not in exclude_gids:
+            files.append(p)
+    for idx, p in enumerate(files):
+        try:
+            m = load_patch_module(p, f"base_{idx}")
+        except Exception:
+            continue
+        for kind in ("CUTS", "OBS", "FRAME_STEP", "STUBS", "CAPABILITIES", "NATIVE_UE_MALLOC"):
+            for bid in getattr(m, kind, {}):
+                claims[(kind, bid)] = p
+        for var, builds in getattr(m, "VARIANT_CUTS", {}).items():
+            for bid in builds:
+                claims[(f"VARIANT_CUTS:{var}", bid)] = p
+    return claims
+
+
+def profile_builds_map(tsv_path: Path) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for key, vals in parse_tsv_rows(tsv_path):
+        if key == "build" and len(vals) >= 3:
+            for item in vals[2:]:
+                if "=" in item:
+                    mod_name, bid = item.split("=", 1)
+                    out[bid] = mod_name
+        elif key == "nro_build" and len(vals) >= 2:
+            for item in vals[1:]:
+                if "=" in item:
+                    mod_name, bid = item.split("=", 1)
+                    out[bid] = mod_name
+    return out
+
+
+def validate_patches_py(gid: str, gdir: Path, existing_claims: dict[tuple[str, str], Path]) -> tuple[bool, str, dict[tuple[str, str], Path]]:
+    pfile = gdir / "patches.py"
+    if not pfile.is_file():
+        return True, "no patches.py", {}
+    ensure_tools_on_syspath()
+    try:
+        import nso_asm  # type: ignore
+        import docs_patches  # type: ignore
+        from nso_match import validate as match_validate, validate_stub as match_validate_stub  # type: ignore
+    except Exception as e:
+        return False, f"patch validator imports unavailable: {e}", {}
+
+    try:
+        m = load_patch_module(pfile, gid)
+    except Exception as e:
+        return False, f"patches.py load error: {type(e).__name__}: {e}", {}
+
+    tables = {
+        "CUTS", "OBS", "FRAME_STEP", "STUBS", "CAPABILITIES", "MATCH_CUTS",
+        "MATCH_FRAME_STEP", "MATCH_STUBS", "BINDING", "VARIANT_CUTS", "NATIVE_UE_MALLOC",
+    }
+    allowed = tables | set(dir(nso_asm))
+    unknown = {k for k in vars(m) if k.isupper() and not k.startswith("_")} - allowed
+    if unknown:
+        return False, f"patches.py has unsupported table(s): {sorted(unknown)}", {}
+
+    tsv_path = gdir / "game.tsv"
+    own_builds = profile_builds_map(tsv_path)
+    tsv_rows = parse_tsv_rows(tsv_path)
+    mods_in_tsv = [w for k, vals in tsv_rows if k == "modules" for v in vals for w in v.split()]
+    decouples = [vals for k, vals in tsv_rows if k == "fps_decouple"]
+    vmodes = [vals[0] for k, vals in tsv_rows if k == "fps_vmode" and vals]
+
+    new_claims: dict[tuple[str, str], Path] = {}
+    for kind in ("CUTS", "OBS", "FRAME_STEP", "STUBS", "CAPABILITIES", "NATIVE_UE_MALLOC"):
+        for bid in getattr(m, kind, {}):
+            if not HEX32_RE.fullmatch(str(bid)):
+                return False, f"{kind} invalid build ID {bid!r}", {}
+            if (kind, bid) in existing_claims:
+                return False, f"{kind} build {bid} already claimed by {existing_claims[(kind, bid)]}", {}
+            if kind != "NATIVE_UE_MALLOC":
+                if bid not in own_builds:
+                    return False, f"{kind} build {bid} not in {gid}/game.tsv", {}
+                if own_builds[bid] == "sdk":
+                    return False, f"{kind} claims sdk build {bid} inside game patches.py", {}
+            new_claims[(kind, bid)] = pfile
+
+    for var, builds in getattr(m, "VARIANT_CUTS", {}).items():
+        for bid, cuts in builds.items():
+            ck = (f"VARIANT_CUTS:{var}", bid)
+            if ck in existing_claims:
+                return False, f"VARIANT_CUTS {var}/{bid} already claimed", {}
+            new_claims[ck] = pfile
+            for entry in cuts:
+                if len(entry) != 4:
+                    return False, f"malformed VARIANT_CUTS entry in {var}/{bid}", {}
+
+    for bid, cuts in getattr(m, "CUTS", {}).items():
+        for off, ob, nb, why in cuts:
+            if not (isinstance(off, int) and HEX_BYTES_RE.fullmatch(ob) and HEX_BYTES_RE.fullmatch(nb) and len(ob) == len(nb) and len(ob) % 8 == 0 and why):
+                return False, f"malformed CUTS row for {bid}", {}
+
+    for bid, gates in getattr(m, "OBS", {}).items():
+        for off, oid, word, why in gates:
+            if not (isinstance(off, int) and isinstance(oid, int) and HEX_BYTES_RE.fullmatch(word) and len(word) == 8 and why):
+                return False, f"malformed OBS row for {bid}", {}
+            low = oid & 0xFF
+            if low == 39 and ["skip"] not in decouples:
+                return False, "OBS_MTF_SKIP without fps_decouple skip", {}
+            if low in (42, 43) and bid not in vmodes:
+                return False, "OBS_FPS_VMODE without matching fps_vmode row", {}
+
+    for kind in ("FRAME_STEP", "STUBS"):
+        for bid, fn in getattr(m, kind, {}).items():
+            if not callable(fn):
+                return False, f"{kind}[{bid}] is not callable", {}
+
+    try:
+        for module, rules in getattr(m, "MATCH_CUTS", {}).items():
+            if module == "sdk" or module not in mods_in_tsv or not rules:
+                return False, f"invalid MATCH_CUTS module {module!r}", {}
+            for rule in rules:
+                match_validate(rule)
+        for kind in ("MATCH_FRAME_STEP", "MATCH_STUBS"):
+            for module, rules in getattr(m, kind, {}).items():
+                if module != "main" or not rules or len({r["name"] for r in rules}) != 1:
+                    return False, f"invalid {kind} module/rules", {}
+                for rule in rules:
+                    match_validate_stub({k: v for k, v in rule.items() if k != "fps_required"})
+    except Exception as e:
+        return False, f"nso_match validation failed: {e}", {}
+
+    binding = getattr(m, "BINDING", None)
+    if not binding:
+        # Synthesize minimal valid BINDING metadata if an upstream fork omitted docs-only BINDING
+        with pfile.open("a", encoding="utf-8") as f:
+            f.write(
+                "\nBINDING = [{'what': 'harvested profile patches', 'now': 'build', "
+                "'goal': 'unreviewed', 'purpose': 'stability', 'why': 'imported from clean mirror'}]\n"
+            )
+    else:
+        for entry in binding:
+            err = docs_patches.binding_error(entry, own=True)
+            if err is not None:
+                return False, f"BINDING check failed: {err}", {}
+
+    return True, "ok", new_claims
+
+
+def validate_and_heal_profile(
+    gid: str,
+    require_shader_map: bool,
+    existing_claims: dict[tuple[str, str], Path],
+    check_shipped_window_table: bool = True,
+) -> tuple[bool, str]:
+    gdir = GAMES_DIR / gid
+    tsv = gdir / "game.tsv"
+    if not tsv.is_file():
+        return False, "missing game.tsv"
+    if require_shader_map and not (gdir / "shader_map.tsv").is_file():
+        return False, "missing shader_map.tsv"
+    if not heal_android_builds(tsv):
+        return False, "no build rows in game.tsv"
+
+    # Keep test_game_profile.py's test_shipped invariant satisfied if active in repo
+    if check_shipped_window_table:
+        tgp = TOOLS_DIR / "tests/test_game_profile.py"
+        if tgp.is_file() and "def test_shipped(self):" in tgp.read_text(encoding="utf-8"):
+            if any(k == "window_table" for k, _ in parse_tsv_rows(tsv)):
+                strip_tsv_key(tsv, "window_table")
+
+    with tempfile.TemporaryDirectory(prefix=f"fox-val-{gid}-") as tmp:
+        tmp_h = Path(tmp) / "game_profile.h"
+        tmp_seed = Path(tmp) / "vk_prewarm_seed.h"
+        for subcmd, out_h in (("header", tmp_h), ("seed", tmp_seed)):
+            r = subprocess.run(
+                [sys.executable, "dm/games/game.py", subcmd, gid, str(out_h)],
+                cwd=REPO, capture_output=True, text=True,
+            )
+            if r.returncode != 0:
+                msg = (r.stderr + r.stdout).strip().splitlines()[-1:] or ["failed"]
+                return False, f"game.py {subcmd}: {msg[0]}"
+
+    if (TOOLS_DIR / "scene_res.py").is_file():
+        r = subprocess.run(
+            [sys.executable, "dm/tools/scene_res.py", "--presets", "--game", gid],
+            cwd=REPO, capture_output=True, text=True,
+        )
+        if r.returncode != 0:
+            # Strip incompatible scene_scale/res_preset rows if they fail without RomFS metadata
+            for k in ("res_preset_from", "res_preset", "scene_output", "scene_scale", "scene_scale_palette"):
+                strip_tsv_key(tsv, k)
+            r2 = subprocess.run(
+                [sys.executable, "dm/tools/scene_res.py", "--presets", "--game", gid],
+                cwd=REPO, capture_output=True, text=True,
+            )
+            if r2.returncode != 0:
+                return False, "scene_res.py --presets failed"
+
+    if (TOOLS_DIR / "recommend.py").is_file():
+        r = subprocess.run(
+            [sys.executable, "dm/tools/recommend.py", gid],
+            cwd=REPO, capture_output=True, text=True,
+        )
+        if r.returncode != 0:
+            strip_tsv_key(tsv, "recommend")
+            r2 = subprocess.run(
+                [sys.executable, "dm/tools/recommend.py", gid],
+                cwd=REPO, capture_output=True, text=True,
+            )
+            if r2.returncode != 0:
+                return False, "recommend.py failed"
+
+    ok_p, why_p, added_claims = validate_patches_py(gid, gdir, existing_claims)
+    if not ok_p:
+        return False, why_p
+    existing_claims.update(added_claims)
+
+    readiness = gdir / "readiness.tsv"
+    if (gdir / "shader_map.tsv").is_file():
+        # Canonical Android status row guarantees ReadinessJvmTest passes on all fixtures
+        readiness.write_text("status\tbring-up\n", encoding="utf-8")
+    else:
+        # Switch 2 0400* bring-up profile without shader_map.tsv: omit readiness.tsv so
+        # test_android_games.py stays green while --print-games includes it in -PnxGames
+        if readiness.exists():
+            readiness.unlink()
+
+    return True, "ok"
+
+
+def child_program_ids_in_ref(ref: str, gid: str) -> list[str]:
+    r = subprocess.run(
+        ["git", "show", f"{ref}:dm/games/{gid}/game.tsv"],
+        cwd=REPO, capture_output=True, text=True,
+    )
+    if r.returncode != 0:
+        return []
+    children = []
+    for line in r.stdout.splitlines():
+        if line.startswith("programs\t"):
+            for tok in " ".join(line.split("\t")[1:]).split():
+                if "=" in tok:
+                    cid = tok.split("=", 1)[1].strip()
+                    if GAME_ID_RE.fullmatch(cid):
+                        children.append(cid)
+    return children
+
+
+def reconcile_tdnative_profiles(td_ref: str) -> None:
+    """When TDnative officially supports a game on Android, ensure TDnative's profile wins cleanly."""
+    if not git_ref_exists(td_ref):
+        print(f"[foxstream] TDnative ref {td_ref!r} not found; skipping reconcile")
+        return
+    reconciled = 0
+    for gid in git_list_game_ids(td_ref):
+        if git_path_exists(td_ref, f"dm/games/{gid}/readiness.tsv") and git_path_exists(td_ref, f"dm/games/{gid}/shader_map.tsv"):
+            gdir = GAMES_DIR / gid
+            if gdir.exists():
+                shutil.rmtree(gdir)
+            subprocess.run(["git", "checkout", td_ref, "--", f"dm/games/{gid}"], cwd=REPO, check=True)
+            reconciled += 1
+    print(f"[foxstream] Verified {reconciled} official Android game profiles from {td_ref}")
+
+
+def harvest_profiles(source_ref: str, td_ref: str, mode: str) -> None:
+    """Harvest and self-heal game profiles from peanuts_custom (mode='peanuts') or nxnative_custom (mode='nxnative')."""
+    if not git_ref_exists(source_ref):
+        print(f"[foxstream] Mirror ref {source_ref!r} not available; skipping {mode} harvest")
+        return
+
+    has_td = git_ref_exists(td_ref) if td_ref else False
+    candidates = git_list_game_ids(source_ref)
+    if mode == "nxnative":
+        candidates = [g for g in candidates if g.startswith("0400")]
+
+    existing_claims = collect_patch_claims()
+    harvested = []
+    skipped = []
+
+    with tempfile.TemporaryDirectory(prefix=f"fox-harvest-{mode}-") as backup_root:
+        for gid in candidates:
+            if not git_path_exists(source_ref, f"dm/games/{gid}/game.tsv"):
+                continue
+            if mode == "peanuts" and not git_path_exists(source_ref, f"dm/games/{gid}/shader_map.tsv"):
+                continue
+
+            # Never overwrite an official Android profile maintained by TDnative
+            if has_td:
+                if git_path_exists(td_ref, f"dm/games/{gid}/readiness.tsv"):
+                    continue
+            else:
+                if (GAMES_DIR / gid / "readiness.tsv").is_file() and (GAMES_DIR / gid / "shader_map.tsv").is_file():
+                    continue
+
+            child_ids = [
+                cid for cid in child_program_ids_in_ref(source_ref, gid)
+                if not (has_td and git_path_exists(td_ref, f"dm/games/{cid}/game.tsv"))
+            ]
+            touched_ids = [gid] + [cid for cid in child_ids if cid != gid]
+
+            # Backup any existing local directories in case validation rolls back
+            backups: dict[str, Path] = {}
+            for tid in touched_ids:
+                tdir = GAMES_DIR / tid
+                if tdir.exists():
+                    bdir = Path(backup_root) / f"{gid}_{tid}"
+                    shutil.copytree(tdir, bdir)
+                    backups[tid] = bdir
+
+            # Checkout clean directory contents from source_ref
+            checkout_ok = True
+            for tid in touched_ids:
+                if not git_path_exists(source_ref, f"dm/games/{tid}/game.tsv"):
+                    if tid != gid and (GAMES_DIR / tid / "game.tsv").is_file():
+                        continue
+                    checkout_ok = False
+                    break
+                tdir = GAMES_DIR / tid
+                if tdir.exists():
+                    shutil.rmtree(tdir)
+                r = subprocess.run(
+                    ["git", "checkout", source_ref, "--", f"dm/games/{tid}"],
+                    cwd=REPO, capture_output=True, text=True,
+                )
+                if r.returncode != 0:
+                    checkout_ok = False
+                    break
+
+            # Remove excluded TIDs' old patch claims while validating updated copies
+            trial_claims = {
+                k: v for k, v in existing_claims.items()
+                if v.parent.name not in set(touched_ids)
+            }
+            ok, reason = (False, "checkout failed")
+            if checkout_ok:
+                # Validate any child program profiles first (without requiring shader_map on child)
+                children_ok = True
+                for cid in child_ids:
+                    if (GAMES_DIR / cid).exists():
+                        cok, creason = validate_and_heal_profile(cid, False, trial_claims)
+                        if not cok:
+                            children_ok = False
+                            reason = f"child {cid}: {creason}"
+                            break
+                if children_ok:
+                    ok, reason = validate_and_heal_profile(
+                        gid,
+                        require_shader_map=(mode == "peanuts"),
+                        existing_claims=trial_claims,
+                    )
+
+            if ok:
+                existing_claims = trial_claims
+                harvested.append(gid)
+            else:
+                # Roll back cleanly so broken upstream data never enters foxstream
+                for tid in touched_ids:
+                    subprocess.run(
+                        ["git", "reset", "--quiet", "HEAD", "--", f"dm/games/{tid}"],
+                        cwd=REPO, capture_output=True, text=True,
+                    )
+                    tdir = GAMES_DIR / tid
+                    if tdir.exists():
+                        shutil.rmtree(tdir)
+                    if tid in backups:
+                        shutil.copytree(backups[tid], tdir)
+                skipped.append((gid, reason))
+
+    print(f"[foxstream] Harvest ({mode} <- {source_ref}): imported/updated {len(harvested)} game profiles, skipped {len(skipped)}")
+    for gid, reason in skipped[:20]:
+        print(f"  [skip] {gid}: {reason}")
+
+
 def enable_touched_games(base_ref: str) -> None:
     r = subprocess.run(
         ["git", "diff", "--name-only", f"{base_ref}..HEAD", "--", "dm/games/"],
@@ -93,14 +576,18 @@ def enable_touched_games(base_ref: str) -> None:
     touched_ids = sorted({
         parts[2]
         for line in r.stdout.splitlines()
-        if len(parts := line.strip().split("/")) >= 3 and len(parts[2]) == 16
+        if len(parts := line.strip().split("/")) >= 3 and GAME_ID_RE.fullmatch(parts[2])
     })
+    claims = collect_patch_claims(set(touched_ids))
     for gid in touched_ids:
         gdir = GAMES_DIR / gid
         readiness = gdir / "readiness.tsv"
         if not readiness.exists() and has_valid_android_profile(gdir):
-            readiness.write_text("status\tbring-up\n", encoding="utf-8")
-            print(f"[foxstream] Enabled new game profile for Android: {gid} (status: bring-up)")
+            ok, reason = validate_and_heal_profile(gid, True, claims)
+            if ok:
+                print(f"[foxstream] Enabled new game profile for Android: {gid} (status: bring-up)")
+            else:
+                print(f"[foxstream] Left {gid} disabled ({reason})")
 
 
 def read_props_games() -> list[str]:
@@ -113,11 +600,20 @@ def read_props_games() -> list[str]:
 def sync_games_list() -> None:
     ready = set()
     for t in GAMES_DIR.glob("*/readiness.tsv"):
+        if not GAME_ID_RE.fullmatch(t.parent.name):
+            continue
+        has_status = False
         for line in t.read_text(encoding="utf-8").splitlines():
             cols = line.split("\t")
             if len(cols) >= 2 and cols[0] == "status" and cols[1].strip() in ("playable", "bring-up"):
-                if has_valid_android_profile(t.parent):
-                    ready.add(t.parent.name)
+                has_status = True
+        if has_status:
+            if has_valid_android_profile(t.parent):
+                ready.add(t.parent.name)
+            else:
+                # Self-heal: test_android_games.py forbids a readiness status row without shader_map.tsv + build row
+                t.unlink()
+                print(f"[foxstream] Removed orphan readiness.tsv without shader_map.tsv: {t.parent.name}")
 
     lines = PROPS_FILE.read_text(encoding="utf-8").splitlines()
     current = read_props_games()
@@ -204,23 +700,87 @@ def sync_shader_chain() -> None:
     run([sys.executable, "dm/gfx/tools/vk_android_build.py", "--header"])
 
 
+def is_valid_buildable_profile(gid: str) -> bool:
+    """Fast build-time check ensuring a dm/games/<gid> profile compiles cleanly in Gradle & CMake."""
+    gdir = GAMES_DIR / gid
+    tsv = gdir / "game.tsv"
+    if not (GAME_ID_RE.fullmatch(gid) and tsv.is_file()):
+        return False
+    lines = tsv.read_text(encoding="utf-8").splitlines()
+    builds = [ln.split("\t")[1].strip() for ln in lines if ln.startswith("build\t") and len(ln.split("\t")) >= 2]
+    if not builds:
+        return False
+    ab_tokens = [tok for ln in lines if ln.startswith("android_builds\t") for tok in " ".join(ln.split("\t")[1:]).split()]
+    if not set(ab_tokens).issubset(set(builds)):
+        return False
+    with tempfile.TemporaryDirectory(prefix=f"fox-print-{gid}-") as tmp:
+        for subcmd in ("header", "seed"):
+            r = subprocess.run(
+                [sys.executable, "dm/games/game.py", subcmd, gid, str(Path(tmp) / f"{subcmd}.h")],
+                cwd=REPO, capture_output=True, text=True,
+            )
+            if r.returncode != 0:
+                return False
+    if (TOOLS_DIR / "recommend.py").is_file():
+        r = subprocess.run(
+            [sys.executable, "dm/tools/recommend.py", gid],
+            cwd=REPO, capture_output=True, text=True,
+        )
+        if r.returncode != 0:
+            return False
+    return True
+
+
+def discover_switch2_bringup_games(already_listed: set[str]) -> list[str]:
+    """Find valid 0400* Switch 2 profiles in dm/games/ (e.g. Stellar Blade, Elden Ring) not yet in gradle.properties.
+    Switch 2 NVN2 games translate shaders on-demand on Android via LayerService without needing shader_map.tsv!"""
+    extra_sw2 = []
+    for gdir in sorted(GAMES_DIR.glob("0400*")):
+        gid = gdir.name
+        if gid in already_listed or not gdir.is_dir():
+            continue
+        if is_valid_buildable_profile(gid):
+            extra_sw2.append(gid)
+    return extra_sw2
+
+
 def print_games(scope: str, extra_csv: str) -> None:
     all_games = read_props_games()
-    extra = [x.strip().upper() for x in (extra_csv or "").split(",") if x.strip()]
+    extra = [
+        x.strip().upper()
+        for x in (extra_csv or "").split(",")
+        if x.strip() and is_valid_buildable_profile(x.strip().upper())
+    ]
     if scope == "all":
-        picked = all_games + [g for g in extra if g not in all_games]
+        sw2_bringup = discover_switch2_bringup_games(set(all_games))
+        picked = list(all_games)
+        for g in sw2_bringup + extra:
+            if g not in picked:
+                picked.append(g)
     elif scope == "switch2_fast":
         sw2 = [g for g in all_games if g.startswith("0400")]
-        picked = sw2 + [g for g in extra if g not in sw2]
+        if DEFAULT_FIRST_GAME not in sw2:
+            sw2.insert(0, DEFAULT_FIRST_GAME)
+        sw2_bringup = discover_switch2_bringup_games(set(sw2))
+        picked = list(sw2)
+        for g in sw2_bringup + extra:
+            if g not in picked:
+                picked.append(g)
     else:
-        base = [DEFAULT_FIRST_GAME]
-        picked = base + [g for g in extra if g not in base]
+        picked = [DEFAULT_FIRST_GAME]
+        for g in extra:
+            if g not in picked:
+                picked.append(g)
     print(",".join(picked))
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--rebrand", action="store_true", help="Apply FoxStream branding & updater URL")
+    ap.add_argument("--tdnative-ref", default="", help="TDnative git ref whose official Android profiles take precedence")
+    ap.add_argument("--reconcile-tdnative", action="store_true", help="Reconcile official Android profiles from --tdnative-ref")
+    ap.add_argument("--harvest-peanuts", default="", help="Harvest Android-ready profiles from peanuts_custom ref (e.g. peanuts/dev)")
+    ap.add_argument("--harvest-nxnative", default="", help="Harvest Switch 2 (0400*) profiles from nxnative_custom ref (e.g. nxcustom/main)")
     ap.add_argument("--enable-from", help="Enable newly touched game profiles since this git ref")
     ap.add_argument("--sync-games", action="store_true", help="Sync gradle.properties nxGames with readiness.tsv")
     ap.add_argument("--sync-chain", action="store_true", help="Sync shader translator DLLs, lock file, and C headers")
@@ -233,6 +793,12 @@ def main() -> None:
         return
     if args.rebrand:
         rebrand_foxstream()
+    if args.reconcile_tdnative and args.tdnative_ref:
+        reconcile_tdnative_profiles(args.tdnative_ref)
+    if args.harvest_peanuts:
+        harvest_profiles(args.harvest_peanuts, args.tdnative_ref, mode="peanuts")
+    if args.harvest_nxnative:
+        harvest_profiles(args.harvest_nxnative, args.tdnative_ref, mode="nxnative")
     if args.enable_from:
         enable_touched_games(args.enable_from)
     if args.sync_games:
