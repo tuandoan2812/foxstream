@@ -1778,3 +1778,10 @@ The same fallback maps the sideways face-button positions into upright Joy-Con p
 - **Cause:** The steady clock used boot-relative uptime with a source ID that remained fixed.
 - **Fix:** Anchor the steady clock on its first use in each process to UTC seconds since 2000, then advance it with elapsed time that includes device suspend. The new source ID makes preexisting snapshots fall back to their network timestamps. The fixed-time mode keeps its previous clock basis.
 - **Found on:** Upstream nxnative's [Tomodachi Life report](https://github.com/seedds/nxnative/commit/89db2fb59).
+
+### NX-format Mii system data on Switch 2
+
+- **Symptom:** A guest faults in CharModel::Initialize after a refused system-data mount for 0400000000000802.
+- **Cause:** A Switch 2 game can request the NX-format MiiModel archive under a Switch 2 system-data ID.
+- **Fix:** Route that ID to the existing Mii stand-in. The Android host generates the files in its own system-data directory.
+- **Found on:** [Mario Kart 8 Deluxe 4.0.1](../../dm/games/0400152000022000/README.md).

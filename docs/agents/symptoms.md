@@ -553,6 +553,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - an LDN guest can advertise or scan for the sentinel `-1`, or public Scan can miss a room when its BSSID filter bit is set. → [Local wireless public Scan uses the automatic communication ID](../reference/services.md#local-wireless-public-scan-uses-the-automatic-communication-id)
 - an outdated Switch 2 upgrade add-on can bring up an error without its Horizon code, and application errors can omit the publisher's error category in the Android log. → [Upgrade and application error codes in the Android log](../reference/services.md#upgrade-and-application-error-codes-in-the-android-log)
 - Daily-event games can see a user clock change after a host restart or reboot. → [A host reboot changes the user clock context](../reference/services.md#a-host-reboot-changes-the-user-clock-context)
+- A guest faults in CharModel::Initialize after a refused system-data mount for 0400000000000802. → [NX-format Mii system data on Switch 2](../reference/services.md#nx-format-mii-system-data-on-switch-2)
 
 ## Movies
 
@@ -1420,6 +1421,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - a compute shader has a 32-element storage-image array in set 0, and a binding dump shows every element unbound. → [Vulkan storage-image arrays with a handle in a compute uniform buffer](../reference/shaders.md#vulkan-storage-image-arrays-with-a-handle-in-a-compute-uniform-buffer)
 - A shader scan can be killed while preparing a Unity game with a multi-gigabyte bundle. → [Large UnityFS bundles exhaust memory during Prepare](../reference/shaders.md#large-unityfs-bundles-exhaust-memory-during-prepare)
 - Prepare runs out of memory while resuming a shader split with many large archive jobs already scanned. → [Resuming shader discovery can exhaust memory](../reference/shaders.md#resuming-shader-discovery-can-exhaust-memory)
+- An NVN2 menu movie preview is black because the movie enhancement dispatch lacks its shader. → [An NDVE movie pack with two NDSR sections](../reference/shaders.md#an-ndve-movie-pack-with-two-ndsr-sections)
 
 ## Cheats on a Switch
 
