@@ -15,16 +15,46 @@ on:
           - push_android
           - pull_request
           - cherry_pick
+      ui_theme:
+        description: "Giao diện & Linh vật Cáo FoxStream (keep_repo_theme = giữ chủ đề đang dùng)"
+        required: true
+        default: "fox_ember"
+        type: choice
+        options:
+          - fox_ember
+          - cyber_kitsune
+          - arctic_fox
+          - keep_repo_theme
+          - classic_banana
       harvest_peanuts:
-        description: "Tự động gộp toàn bộ hồ sơ game Switch 1 từ kho sạch tuandoan2812/peanuts_custom (nhánh dev)"
+        description: "Tự động gộp toàn bộ hồ sơ game Switch 1 từ tuandoan2812/peanuts_custom (dev)"
         required: false
         default: true
         type: boolean
       harvest_nxnative_sw2:
-        description: "Tự động gộp toàn bộ hồ sơ game Switch 2 mới từ kho sạch tuandoan2812/nxnative_custom (nhánh main)"
+        description: "Tự động gộp toàn bộ hồ sơ game Switch 2 mới từ tuandoan2812/nxnative_custom (main)"
         required: false
         default: true
         type: boolean
+      harvest_advanced_patches:
+        description: "Tự động chắt lọc bản vá GPU Qualcomm / RAM / LDN mới từ kho sạch (tự bỏ qua nếu xung đột)"
+        required: false
+        default: true
+        type: boolean
+      auto_build_ota:
+        description: "Nếu có thay đổi mới, tự động gọi Build APK & Phát hành OTA lên In-App Updater"
+        required: false
+        default: true
+        type: boolean
+      auto_build_scope:
+        description: "Phạm vi game khi tự động Build OTA sau khi Sync"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - switch2_fast
+          - personal_fast
       commits:
         description: "Mã commit SHA bên TDnative (chỉ điền khi chọn cherry_pick)"
         required: false
@@ -34,6 +64,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  actions: write
 
 concurrency:
   group: foxstream-auto-sync
@@ -42,7 +73,7 @@ concurrency:
 jobs:
   sync-all-mirrors:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - name: Checkout foxstream (android)
         uses: actions/checkout@v4
@@ -62,19 +93,23 @@ jobs:
           python-version: "3.14"
 
       - name: Install Python tool packages
-        run: python3 -m pip install lz4==4.4.5 capstone==5.0.9 fonttools==4.67.0
+        run: python3 -m pip install lz4==4.4.5 capstone==5.0.9 fonttools==4.67.0 Pillow
 
       - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
 
-      - name: Auto-Sync TDnative + Harvest Peanuts & nxnative Game Profiles
+      - name: Auto-Sync TDnative + Harvest Clean Games, Advanced Patches & Fox UI
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SYNC_MODE: ${{ inputs.sync_mode || 'push_android' }}
+          UI_THEME: ${{ inputs.ui_theme || 'keep_repo_theme' }}
           HARVEST_PEANUTS: ${{ inputs.harvest_peanuts == false && 'false' || 'true' }}
           HARVEST_NX_SW2: ${{ inputs.harvest_nxnative_sw2 == false && 'false' || 'true' }}
+          HARVEST_ADV: ${{ inputs.harvest_advanced_patches == false && 'false' || 'true' }}
+          AUTO_OTA: ${{ inputs.auto_build_ota == false && 'false' || 'true' }}
+          OTA_SCOPE: ${{ inputs.auto_build_scope || 'all' }}
           COMMITS_INPUT: ${{ inputs.commits || '' }}
         run: |
           set -euo pipefail
@@ -110,13 +145,13 @@ jobs:
                   .github/workflows/sync_banana.yml)
                     git rm -f "$F"
                     ;;
-                  .github/workflows/port_from_nxnative_custom.yml|.github/workflows/sync_from_tdnative.yml|.github/workflows/build_apk.yml|scripts/foxstream_sync.py|dm/gfx/tools/dmsh_xlate_bin/*|dm/gfx/tools/dmsh_chain.lock|dm/gfx/nvn/dmsh_chain.h|dm/gfx/nvn/dmsh_chain_vk.h)
-                    echo "[auto-resolve] Giữ bản foxstream (sẽ tự đồng bộ lại chuỗi shader sau khi merge): $F"
+                  .github/workflows/port_from_nxnative_custom.yml|.github/workflows/sync_from_tdnative.yml|.github/workflows/build_apk.yml|scripts/foxstream_sync.py|my_games.txt|foxstream_brand/*|dm/gfx/tools/dmsh_xlate_bin/*|dm/gfx/tools/dmsh_chain.lock|dm/gfx/nvn/dmsh_chain.h|dm/gfx/nvn/dmsh_chain_vk.h)
+                    echo "[auto-resolve] Giữ bản riêng của FoxStream: $F"
                     git checkout --ours -- "$F"
                     git add "$F"
                     ;;
-                  android/app/build.gradle|android/app/src/main/java/dev/nxnative/android/Updater.java|android/app/gradle.properties|README.md|docs/*|dm/games/*)
-                    echo "[auto-resolve] Nhận bản Android mới nhất từ TDnative (foxstream_sync.py sẽ rebrand & gộp danh sách game ngay sau đó): $F"
+                  android/app/build.gradle|android/app/src/main/java/dev/nxnative/android/Updater.java|android/app/src/main/java/dev/nxnative/android/DriverFetch.java|android/app/src/main/res/drawable/*|android/app/src/main/res/values/colors.xml|android/app/src/main/res/values-night/colors.xml|android/app/gradle.properties|README.md|docs/*|dm/games/*)
+                    echo "[auto-resolve] Nhận nền mới từ TDnative (foxstream_sync.py sẽ tự phủ lại giao diện Cáo & danh sách game ngay sau đó): $F"
                     if git cat-file -e ":3:$F" 2>/dev/null; then
                       git checkout --theirs -- "$F"
                       git add "$F"
@@ -143,28 +178,38 @@ jobs:
             git rm -f .github/workflows/sync_banana.yml
           fi
 
-          SYNC_ARGS=(--rebrand --tdnative-ref tdnative/android --reconcile-tdnative)
-
-          # 3. Tự động thu hoạch hồ sơ game Switch 1 (có sẵn shader_map.tsv) từ tuandoan2812/peanuts_custom (dev)
-          if [ "$HARVEST_PEANUTS" = "true" ]; then
+          # 3. Kết nối tới 2 kho sạch Peanuts & nxnative (tải sâu vừa đủ để cherry-pick các bản vá mới)
+          PEANUTS_READY="false"
+          if [ "$HARVEST_PEANUTS" = "true" ] || [ "$HARVEST_ADV" = "true" ]; then
             if git ls-remote --exit-code https://github.com/tuandoan2812/peanuts_custom.git refs/heads/dev >/dev/null 2>&1; then
               git remote add peanuts https://github.com/tuandoan2812/peanuts_custom.git
-              git fetch --depth=1 peanuts dev
-              SYNC_ARGS+=(--harvest-peanuts peanuts/dev)
+              git fetch --depth=60 peanuts dev
+              PEANUTS_READY="true"
             else
-              echo "::warning::Không tìm thấy nhánh dev trên tuandoan2812/peanuts_custom — bỏ qua bước thu hoạch Peanuts."
+              echo "::warning::Không tìm thấy nhánh dev trên tuandoan2812/peanuts_custom."
             fi
           fi
 
-          # 4. Tự động thu hoạch hồ sơ game Switch 2 (0400*) mới nhất từ tuandoan2812/nxnative_custom (main)
-          if [ "$HARVEST_NX_SW2" = "true" ]; then
+          NXCUSTOM_READY="false"
+          if [ "$HARVEST_NX_SW2" = "true" ] || [ "$HARVEST_ADV" = "true" ]; then
             if git ls-remote --exit-code https://github.com/tuandoan2812/nxnative_custom.git refs/heads/main >/dev/null 2>&1; then
               git remote add nxcustom https://github.com/tuandoan2812/nxnative_custom.git
-              git fetch --depth=1 nxcustom main
-              SYNC_ARGS+=(--harvest-nxnative nxcustom/main)
+              git fetch --depth=60 nxcustom main
+              NXCUSTOM_READY="true"
             else
-              echo "::warning::Không tìm thấy nhánh main trên tuandoan2812/nxnative_custom — bỏ qua bước thu hoạch Switch 2."
+              echo "::warning::Không tìm thấy nhánh main trên tuandoan2812/nxnative_custom."
             fi
+          fi
+
+          SYNC_ARGS=(--rebrand --theme "$UI_THEME" --tdnative-ref tdnative/android --reconcile-tdnative)
+          if [ "$HARVEST_ADV" = "true" ]; then
+            SYNC_ARGS+=(--harvest-advanced)
+          fi
+          if [ "$HARVEST_PEANUTS" = "true" ] && [ "$PEANUTS_READY" = "true" ]; then
+            SYNC_ARGS+=(--harvest-peanuts peanuts/dev)
+          fi
+          if [ "$HARVEST_NX_SW2" = "true" ] && [ "$NXCUSTOM_READY" = "true" ]; then
+            SYNC_ARGS+=(--harvest-nxnative nxcustom/main)
           fi
 
           SYNC_ARGS+=(--enable-from "$START_HEAD" --sync-games --sync-chain --self-test)
@@ -172,10 +217,10 @@ jobs:
 
           if [ -n "$(git status --porcelain)" ]; then
             git add -A
-            git commit -m "foxstream: auto-sync TDnative + harvest clean game profiles & tables"
+            git commit -m "foxstream: auto-sync mirrors + advanced patches + Fox UI ($UI_THEME)"
           fi
 
-          # 5. Kiểm tra xác nhận lần cuối trước khi đẩy lên nhánh chính
+          # 4. Kiểm tra xác nhận lần cuối trước khi đẩy lên nhánh chính
           python3 -m unittest \
             dm/tools/tests/test_android_games.py \
             dm/tools/tests/test_android_readiness.py \
@@ -185,12 +230,24 @@ jobs:
 
           END_HEAD=$(git rev-parse HEAD)
           if [ "$START_HEAD" = "$END_HEAD" ]; then
-            echo "=== FoxStream đã ở trạng thái mới nhất (không có thay đổi mới từ 3 kho sạch) ==="
+            echo "=== FoxStream đã ở trạng thái mới nhất (không có thay đổi mới, bỏ qua Build APK tự động) ==="
             exit 0
           fi
 
           if [ "$SYNC_MODE" = "push_android" ]; then
             git push origin android
+            # 5. Tự động kích hoạt Build APK & Phát hành OTA nếu có thay đổi mới
+            if [ "$AUTO_OTA" = "true" ]; then
+              OTA_VER="0.2.${GITHUB_RUN_NUMBER}-preview"
+              echo "=== Phát hiện cập nhật mới -> Tự động gọi Build APK & OTA Release ($OTA_VER, scope=$OTA_SCOPE) ==="
+              gh workflow run build_apk.yml \
+                --repo "${GITHUB_REPOSITORY}" \
+                -f ref="android" \
+                -f game_scope="${OTA_SCOPE}" \
+                -f ui_theme="keep_repo_theme" \
+                -f release_version="${OTA_VER}" \
+                -f release_kind="preview" || echo "::warning::Không thể tự kích hoạt build_apk.yml (bạn có thể bấm Run workflow thủ công)."
+            fi
           else
             git push -u origin "$BRANCH_NAME"
             gh pr create \
