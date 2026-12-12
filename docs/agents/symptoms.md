@@ -94,6 +94,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - A second Prepare request can arrive while a different game is still preparing. An interrupted or unresponsive step can keep the next game waiting. → [Prepare requests arriving during another job](../reference/packing.md#prepare-requests-arriving-during-another-job)
 - If a phone reaches critical heat while Prepare rewrites code, a later cooldown can send the same module back to the start. → [Critical heat interrupted the code rewrite](../reference/packing.md#critical-heat-interrupted-the-code-rewrite)
 - Android desktop packing reports a program ID mismatch when a dump contains a Switch base and a complete Switch 2 update. → [A complete Switch 2 update is rejected against its Switch base](../reference/packing.md#a-complete-switch-2-update-is-rejected-against-its-switch-base)
+- A shader split on Windows misses indexed sources or writes labels that differ from the same split on Android or macOS. → [Windows path separators in IoStore and Frostbite](../reference/packing.md#windows-path-separators-in-iostore-and-frostbite)
 
 ## Rewriter
 
@@ -317,6 +318,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - every save slot shows NO DATA and `Play Time 0 mins`, right after "Save was successful" and with a save imported from elsewhere, though the files are there and a commit is logged. Reopening the save screen reads no save file (`DM_FS=1`). The terms of service come back at every boot, since the system data save is refused too. → [File system calls are service requests](../reference/threads.md#file-system-calls-are-service-requests)
 - SDK 22 mutexes hang or abort under contention. → [Fix SDK 22 thread handles and mutex arbitration](../reference/threads.md#fix-sdk-22-thread-handles-and-mutex-arbitration)
 - Pokémon Legends: Arceus 1.1.1 can stop loading after the Arceus dialogue, with a guest thread retrying an exclusive store indefinitely. → [A stack spill clears an exclusive exchange's reservation](../reference/threads.md#a-stack-spill-clears-an-exclusive-exchanges-reservation)
+- Touching the screen aborts the game in `CheckJNI::NewStringUTF` from MediaTek's `boostfwk`. → [A touch aborts the game on some MediaTek devices](../reference/threads.md#a-touch-aborts-the-game-on-some-mediatek-devices)
 
 ## Services and SDK calls
 
@@ -551,6 +553,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - an LDN guest can advertise or scan for the sentinel `-1`, or public Scan can miss a room when its BSSID filter bit is set. → [Local wireless public Scan uses the automatic communication ID](../reference/services.md#local-wireless-public-scan-uses-the-automatic-communication-id)
 - an outdated Switch 2 upgrade add-on can bring up an error without its Horizon code, and application errors can omit the publisher's error category in the Android log. → [Upgrade and application error codes in the Android log](../reference/services.md#upgrade-and-application-error-codes-in-the-android-log)
 - Daily-event games can see a user clock change after a host restart or reboot. → [A host reboot changes the user clock context](../reference/services.md#a-host-reboot-changes-the-user-clock-context)
+- A guest faults in CharModel::Initialize after a refused system-data mount for 0400000000000802. → [NX-format Mii system data on Switch 2](../reference/services.md#nx-format-mii-system-data-on-switch-2)
 
 ## Movies
 
@@ -1143,6 +1146,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - A render pass, standalone clear or inline uniform update can cause the Vulkan queue to wait on unrelated work. → [Full barriers around replay writes on Android](../reference/rendering.md#full-barriers-around-replay-writes-on-android)
 - A mipmapped sampler with a higher minimum than maximum can sample the wrong mip or be refused by Vulkan. → [Inverted sampler LOD range selects the wrong mip](../reference/rendering.md#inverted-sampler-lod-range-selects-the-wrong-mip)
 - Android Vulkan replay loses the GPU during an indirect compute dispatch. → [Indirect dispatch with an empty compute shader](../reference/rendering.md#indirect-dispatch-with-an-empty-compute-shader)
+- A game can stop with `SIGSEGV` in `vulkan.adreno.so` on the `vk-enc` thread as a command record reaches the ring's end. → [Qualcomm's driver reads past the Vulkan command ring](../reference/rendering.md#qualcomms-driver-reads-past-the-vulkan-command-ring)
 
 ## Shaders
 
@@ -1415,6 +1419,9 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - (Android) draws of one program stay missing for the whole run; the log has `[RED] vk: shader <key> (program stage N) is not in the shader library` and `[shaders-missing] <key><TAB><stage>`, and `missing_shaders.tsv` in the game's temp folder lists the key. → [A game asked for a shader its library lacks (Android)](../reference/shaders.md#a-game-asked-for-a-shader-its-library-lacks-android)
 - A file mod's models or effects are missing and the log says the shader is not in the shader library. → [A RomFS mod adds shaders absent from the game library](../reference/shaders.md#a-romfs-mod-adds-shaders-absent-from-the-game-library)
 - a compute shader has a 32-element storage-image array in set 0, and a binding dump shows every element unbound. → [Vulkan storage-image arrays with a handle in a compute uniform buffer](../reference/shaders.md#vulkan-storage-image-arrays-with-a-handle-in-a-compute-uniform-buffer)
+- A shader scan can be killed while preparing a Unity game with a multi-gigabyte bundle. → [Large UnityFS bundles exhaust memory during Prepare](../reference/shaders.md#large-unityfs-bundles-exhaust-memory-during-prepare)
+- Prepare runs out of memory while resuming a shader split with many large archive jobs already scanned. → [Resuming shader discovery can exhaust memory](../reference/shaders.md#resuming-shader-discovery-can-exhaust-memory)
+- An NVN2 menu movie preview is black because the movie enhancement dispatch lacks its shader. → [An NDVE movie pack with two NDSR sections](../reference/shaders.md#an-ndve-movie-pack-with-two-ndsr-sections)
 
 ## Cheats on a Switch
 

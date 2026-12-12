@@ -2200,3 +2200,10 @@ The slot is freed by the waiter when the compile finished in time, else by the c
 - **Cause:** A captured indirect argument contained workgroup counts above the reported Vulkan limits. The NVN2 kernel at that dispatch immediately exits. The source of the invalid argument is open. [Vulkan indirect dispatch limits](https://docs.vulkan.org/refpages/latest/refpages/source/VkDispatchIndirectCommand.html#_valid_usage)
 - **Fix:** When the only compiled module of a compute shader has one entry point and the entry block only returns, replay preserves the ordering barrier and omits the indirect dispatch. This avoids reading the unused arguments.
 - **Found on:** [Stellar Blade](../../dm/games/0400341027E14000/README.md#found-on-this-game). A later run lost the GPU near a different compute shader.
+
+### Qualcomm's driver reads past the Vulkan command ring
+
+- **Symptom:** A game can stop with `SIGSEGV` in `vulkan.adreno.so` on the `vk-enc` thread as a command record reaches the ring's end.
+- **Cause:** Qualcomm's driver reads beyond the end of the arrays passed to `vkCmdBindVertexBuffers2`. When they are at the end of the command encoder's allocation, the next page can be an allocator guard page.
+- **Fix:** Allocate and zero a 4 KiB tail beyond the encoder's logical ring. The ring still wraps at 8 MiB. The tail accommodates the driver read, which the host cannot fix.
+- **Found on:** Batman: Arkham City and Monster Hunter Stories 2, documented in [Peanuts Native #2372](https://github.com/igawa6/peanuts-native/pull/2372).
