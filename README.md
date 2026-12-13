@@ -129,4 +129,4 @@ and [Ryujinx](https://github.com/Ryujinx/Ryujinx)'s shader translator. Mario Kar
 from [kartnative](https://github.com/pahorema/kartnative) (pahorema) and switch2mac (azmasm). Thanks to all of them and
 to everyone who reported issues or sent pull requests.
 
-Only use games you own. Don't ask for games, keys or dumps.
+
