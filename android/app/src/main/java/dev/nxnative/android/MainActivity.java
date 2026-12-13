@@ -2822,5 +2822,48 @@ public final class MainActivity extends Activity {
 
     private void pick(String title, String[] items, int cur, java.util.function.IntConsumer set) {
         new PadFocus.Builder(this).setTitle(title).setSingleChoiceItems(items, cur, (d, w) -> { set.accept(w); refreshSettings(); d.dismiss(); }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
+        // =========================================================================
+    // CODE TỰ THÊM BỞI BOSS: XỬ LÝ GIẢI MÃ NSP
+    // =========================================================================
+    private java.io.File pendingNspFile;
+
+    private void openKeysPicker() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        startActivityForResult(intent, 1003);
     }
-}
+
+    private void startDecryptProcess(String nspPath, String keysPath) {
+        Toast.makeText(this, "Đang giải mã, vui lòng đợi...", Toast.LENGTH_LONG).show();
+        String outDir = getFilesDir().getAbsolutePath() + "/imported_games/" + System.currentTimeMillis();
+        java.io.File dir = new java.io.File(outDir);
+        if (!dir.exists()) dir.mkdirs();
+
+        new Thread(() -> {
+            int result = dev.nxnative.android.NativeImporter.importNsp(nspPath, keysPath, outDir);
+            runOnUiThread(() -> {
+                if (result == 0) {
+                    Toast.makeText(MainActivity.this, "Giải mã thành công! Đang nạp game...", Toast.LENGTH_LONG).show();
+                    gamePicked(new java.io.File(outDir)); 
+                } else {
+                    Toast.makeText(MainActivity.this, "Lỗi giải mã: " + result, Toast.LENGTH_LONG).show();
+                }
+            });
+        }).start();
+    }
+
+    private String getPathFromUri(Uri uri) {
+        if (uri == null) return null;
+        if ("content".equalsIgnoreCase(uri.getScheme())) {
+            String[] projection = { android.provider.MediaStore.Images.Media.DATA };
+            try (android.database.Cursor cursor = getContentResolver().query(uri, projection, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst()) {
+                    int column_index = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DATA);
+                    return cursor.getString(column_index);
+                }
+            }
+        }
+        return uri.getPath();
+    }
+    }
