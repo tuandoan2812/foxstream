@@ -8,6 +8,7 @@ if(NOT NX_GAMES)
 endif()
 set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384")
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../host ${CMAKE_CURRENT_BINARY_DIR}/host)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../../dm/import ${CMAKE_CURRENT_BINARY_DIR}/import)
 # Source paths in nxlaunch (__FILE__, debug info) relative to the repository, not the build machine's folders; android/host sets the same for the hosts
 get_filename_component(NX_REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../../../.. ABSOLUTE)
 add_compile_options(-ffile-prefix-map=${NX_REPO_ROOT}/=)
@@ -22,4 +23,4 @@ endforeach()
 
 add_library(nxpack_decoder SHARED nxpack_decoder.c)
 target_compile_options(nxpack_decoder PRIVATE -Wall -Wextra)
-target_link_libraries(nxpack_decoder PRIVATE dl)
+target_link_libraries(nxpack_decoder PRIVATE dl nximport)
