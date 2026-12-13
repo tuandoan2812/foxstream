@@ -150,7 +150,7 @@ jobs:
                     git checkout --ours -- "$F"
                     git add "$F"
                     ;;
-                  android/app/build.gradle|android/app/src/main/java/dev/nxnative/android/Updater.java|android/app/src/main/java/dev/nxnative/android/DriverFetch.java|android/app/src/main/res/drawable/*|android/app/src/main/res/values/colors.xml|android/app/src/main/res/values-night/colors.xml|android/app/gradle.properties|README.md|docs/*|dm/games/*)
+                  android/app/build.gradle|android/app/src/main/java/dev/nxnative/android/*|android/app/src/main/res/drawable/*|android/app/src/main/res/values/colors.xml|android/app/src/main/res/values-night/colors.xml|android/app/gradle.properties|dm/host/hle_svc.c|dm/gfx/nvn/*|dm/gfx/vk_android/vka_bind.c|dm/gfx/tools/shader_split.py|dm/gfx/tools/dmsh_reflect.py|dm/games/profile_guess.py|dm/third_party/ryujinx/*|README.md|docs/*|dm/games/*)
                     echo "[auto-resolve] Nhận nền mới từ TDnative (foxstream_sync.py sẽ tự phủ lại giao diện Cáo & danh sách game ngay sau đó): $F"
                     if git cat-file -e ":3:$F" 2>/dev/null; then
                       git checkout --theirs -- "$F"
