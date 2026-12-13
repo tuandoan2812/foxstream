@@ -2228,6 +2228,18 @@ public final class MainActivity extends Activity {
      * dump subfolders), all of which are added (addAll); a folder with one game is that game
      */
     private void gamePicked(File game) {
+                // --- BẮT ĐẦU CODE CỦA BOSS ---
+        if (game.getName().toLowerCase().endsWith(".nsp")) {
+            pendingNspFile = game;
+            new android.app.AlertDialog.Builder(this)
+                .setTitle("File NSP bị mã hóa")
+                .setMessage("Cần có file prod.keys để giải mã. Bạn có muốn giải mã file này không?")
+                .setPositiveButton("Chọn prod.keys", (d, w) -> openKeysPicker())
+                .setNegativeButton("Hủy", null)
+                .show();
+            return; // Dừng tại đây để đợi chọn key
+        }
+        // --- KẾT THÚC CODE CỦA BOSS ---
         if (relinkFor != null) { Game g = relinkFor; relinkFor = null; relinkTo(g, game); return; }
         if (Nup.isNup(game) || Nup.wrongCase(game)) { nupPicked(game); return; }
         if (Pack.npdmOf(game) != null) { addAll(List.of(game), true); return; }
