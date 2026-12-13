@@ -14,8 +14,6 @@
 3. **Chống "chạy ảo" Frame Generation + Nút `📂 Pick Lossless.dll` trực diện:**
    - Gắn băng-rôn trạng thái + nút **`📂 Pick Lossless.dll (Chọn file)`** nổi bật ngay đầu bảng **Frame Generation** (cả ở **Settings** ngoài sảnh lẫn **Game Settings** của từng game).
    - Khi chưa có tệp `Lossless.dll`, hệ thống **chặn bật ảo** `LSFG` (hoặc `Native FG` trên các game chưa hỗ trợ `fg_mv` gốc), tự trả về **Off**, hiện thông báo rõ **`Chưa có Lossless.dll (Tắt)`** và truyền `DM_LSFG=0` xuống nhân C.
-4. **Quy chuẩn định dạng gói Game đầu vào (Không dùng `prod.keys` / `title.keys`):**
-   - FoxStream giữ nguyên kiến trúc chỉ đọc dữ liệu phẳng không mã hoá (**`.nup`**, gói **NSP không mã hoá / không chứa vé `.tik`**, hoặc thư mục giải nén sẵn **`exefs/` + `romfs/`**). Dự án không tích hợp cơ chế nạp khoá `prod.keys` / `title.keys` để giải mã trực tiếp các gói thương mại có bảo vệ DRM.
 
 ---
 
