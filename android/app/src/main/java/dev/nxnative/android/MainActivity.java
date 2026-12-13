@@ -2170,6 +2170,15 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+                // --- BẮT ĐẦU CODE CỦA BOSS ---
+        if (resultCode == RESULT_OK && data != null && requestCode == 1003) {
+            Uri uri = data.getData();
+            String keysPath = getPathFromUri(uri);
+            if (keysPath != null && pendingNspFile != null) {
+                startDecryptProcess(pendingNspFile.getAbsolutePath(), keysPath);
+            }
+        }
+        // --- KẾT THÚC CODE CỦA BOSS ---
         if (Ondevice.activityResult(this, request, result, data)) return;
         if (Covers.activityResult(this, request, result, data)) return;
         if (request == ReadinessActivity.REQUEST) { if (result == ReadinessActivity.FIX_DRIVER) GpuDriver.dialog(this, PICK_DRIVER); return; }   // its "Pick a GPU driver"
