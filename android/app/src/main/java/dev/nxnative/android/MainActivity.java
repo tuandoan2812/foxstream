@@ -2823,6 +2823,7 @@ public final class MainActivity extends Activity {
     private void pick(String title, String[] items, int cur, java.util.function.IntConsumer set) {
         new PadFocus.Builder(this).setTitle(title).setSingleChoiceItems(items, cur, (d, w) -> { set.accept(w); refreshSettings(); d.dismiss(); }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
         // =========================================================================
+       // =========================================================================
     // CODE TỰ THÊM BỞI BOSS: XỬ LÝ GIẢI MÃ NSP
     // =========================================================================
     private java.io.File pendingNspFile;
@@ -2866,4 +2867,5 @@ public final class MainActivity extends Activity {
         }
         return uri.getPath();
     }
-    }
+}
+    
