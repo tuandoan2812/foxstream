@@ -1027,7 +1027,7 @@ public final class MainActivity extends Activity {
         sharpRow.value(GameUpscaler.sharpName(GameUpscaler.sharp(this)));
         sharpRow.view.setVisibility(GameUpscaler.mode(this) == GameUpscaler.MODE_FSR ? View.VISIBLE : View.GONE);
         drsRow.value(Prefs.DRS_NAMES[Prefs.drs(this)]);
-        lsfgRow.value(Lsfg.on(this) ? Lsfg.label(this, null) + (!Lsfg.nativeFg(this, null) && Lsfg.find(this) == null ? Tx.s(R.string.home_lossless_dll_missing) : "") : Tx.s(R.string.game_off));   // Native FG only without LSFG (Lsfg.engine)
+        lsfgRow.value(Lsfg.on(this) ? (Lsfg.missingRequiredDll(this, null, Lsfg.choice(this, null)) ? "Chưa có Lossless.dll (Tắt)" : Lsfg.label(this, null) + (!Lsfg.nativeFg(this, null) && Lsfg.find(this) == null ? Tx.s(R.string.home_lossless_dll_missing) : "")) : Tx.s(R.string.game_off));   // Native FG only without LSFG (Lsfg.engine)
         dispRow.value(Tx.arr(R.array.arr_display)[Prefs.stretch(this) ? 1 : 0]);
         sizeRow.value(GameSettings.sizeNames()[GameSettings.sizeIndex(Prefs.pictureSize(this))]);
         lookRow.value(GameSettings.touchLookValue(this, null));
@@ -2210,6 +2210,8 @@ public final class MainActivity extends Activity {
         if (request == PICK_DLL) {
             String err = Lsfg.install(this, data.getData());
             Toast.makeText(this, err == null ? Tx.s(R.string.home_lossless_dll_installed) : Tx.s(R.string.home_lossless_dll_not_installed, err), Toast.LENGTH_LONG).show();
+            if (err == null && afterPickDll != null) { Runnable r = afterPickDll; afterPickDll = null; r.run(); }
+            refreshSettings();
             return;
         }
         String path = PathUtil.treeToPath(data.getData());
@@ -2685,6 +2687,13 @@ public final class MainActivity extends Activity {
     }
 
     /** Frame generation's settings and the Lossless.dll found (or a manual pick when it is in none of the known places) */
+    private Runnable afterPickDll;
+    void pickLosslessDll(Runnable after) {
+        this.afterPickDll = after;
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        startActivityForResult(i, PICK_DLL);
+    }
+
     private void frameGen() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);

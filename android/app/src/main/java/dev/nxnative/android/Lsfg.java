@@ -69,6 +69,13 @@ final class Lsfg {
     static int engine(Context c, String titleId) { return BuildConfig.NX_LSFG ? FgChoice.engine(Prefs.store(prefs(c)), titleId) : FgChoice.NATIVE; }
     static int choice(Context c, String titleId) { int ch = FgChoice.choice(Prefs.store(prefs(c)), titleId); return ch == FgChoice.OFF ? ch : engine(c, titleId); }
     static boolean nativeFg(Context c, String titleId) { return engine(c, titleId) == FgChoice.NATIVE; }
+    static boolean hasNativeFg(String titleId) { return titleId == null || (" " + BuildConfig.NX_FG_MV_GAMES + " ").contains(" " + titleId + " "); }
+    static boolean missingRequiredDll(Context c, String titleId, int ch) {
+        if (!BuildConfig.NX_LSFG) return false;
+        boolean needsDll = (ch == FgChoice.LSFG) || (ch == FgChoice.NATIVE && titleId != null && !hasNativeFg(titleId));
+        return needsDll && find(c) == null;
+    }
+    static boolean effectiveOn(Context c, String titleId) { return on(c, titleId) && !missingRequiredDll(c, titleId, choice(c, titleId)); }
     /** The player picks Off or an engine (titleId null: the main screen's default; FgChoice.pick says what is written), in one commit */
     static void pick(Context c, String titleId, int choice) {
         SharedPreferences.Editor e = prefs(c).edit();
@@ -94,6 +101,7 @@ final class Lsfg {
     /** A row's value: Off, Native FG, or On with LSFG's multiplier (or the target rate) */
     static String label(Context c, String titleId) {
         if (!on(c, titleId)) return Tx.s(R.string.game_off);
+        if (missingRequiredDll(c, titleId, choice(c, titleId))) return "Chưa có Lossless.dll (Tắt)";
         if (nativeFg(c, titleId)) return Tx.s(R.string.game_fg_native);
         int t = target(c, titleId);
         return t > 0 ? Tx.s(R.string.game_lsfg_on_target, t) : Tx.s(R.string.home_on_multiplier, multiplier(c, titleId));
@@ -158,7 +166,7 @@ final class Lsfg {
     static void env(Context c, List<String> env, String titleId) {
         File dll = BuildConfig.NX_LSFG ? find(c) : null;   // no DLL is looked for in a build without LSFG
         if (dll != null) env.add("DM_LSFG_DLL=" + dll.getPath());
-        env.add("DM_LSFG=" + (on(c, titleId) ? 1 : 0));
+        env.add("DM_LSFG=" + (effectiveOn(c, titleId) ? 1 : 0));
         env.add("DM_FG_MENU=" + (nativeFg(c, titleId) ? "mv" : "lsfg"));
         env.add("DM_LSFG_MULT=" + multiplier(c, titleId));   // LSFG's settings also with Native FG (its fallback); the motion-vector engine keeps its own 2x at the fixed rate
         env.add("DM_LSFG_TARGET=" + target(c, titleId));
@@ -197,9 +205,65 @@ final class Lsfg {
         TextView help = new TextView(c), st = new TextView(c);
         Runnable vis = () -> { int ch = choice(c, titleId); opts.setVisibility(ch == FgChoice.LSFG ? View.VISIBLE : View.GONE); fixed.setVisibility(target(c, titleId) == 0 ? View.VISIBLE : View.GONE);
                                help.setVisibility(ch == FgChoice.NATIVE ? View.VISIBLE : View.GONE); st.setVisibility(ch != FgChoice.OFF ? View.VISIBLE : View.GONE); };
-        if (BuildConfig.NX_LSFG)
-            box.addView(choice(c, new int[]{FgChoice.OFF, FgChoice.NATIVE, FgChoice.LSFG}, choice(c, titleId),
-                               new String[]{Tx.s(R.string.game_off), Tx.s(R.string.game_fg_native), Tx.s(R.string.game_fg_lsfg)}, v -> { pick(c, titleId, v); vis.run(); apply.run(); }));
+        if (BuildConfig.NX_LSFG) {
+            TextView dllBanner = new TextView(c);
+            dllBanner.setTextSize(13);
+            dllBanner.setPadding(0, 8, 0, 8);
+            box.addView(dllBanner);
+            final android.widget.Button pickBtn = (c instanceof MainActivity) ? new android.widget.Button(c) : null;
+            final RadioGroup[] modeGrp = new RadioGroup[1];
+            final Runnable[] syncDllUi = new Runnable[1];
+            syncDllUi[0] = () -> {
+                File curDll = find(c);
+                if (curDll == null) {
+                    dllBanner.setText("⚠️ Chưa có Lossless.dll — Đang TẮT (không chạy ảo). Bấm nút bên dưới để chọn file Lossless.dll.");
+                    dllBanner.setTextColor(0xFFFF6B6B);
+                } else {
+                    dllBanner.setText("✅ Đã nạp Lossless.dll (" + note + ")");
+                    dllBanner.setTextColor(0xFF4CAF50);
+                }
+                if (pickBtn != null) {
+                    pickBtn.setAllCaps(false);
+                    pickBtn.setTextSize(14);
+                    pickBtn.setTypeface(Ui.face(600));
+                    int padH = Ui.dp(c, 16), padV = Ui.dp(c, 10);
+                    pickBtn.setPadding(padH, padV, padH, padV);
+                    pickBtn.setText(curDll == null ? "📂 Pick Lossless.dll (Chọn file)" : "📂 Đổi file Lossless.dll");
+                    pickBtn.setBackground(Ui.round(Ui.col(c, curDll == null ? R.color.bn_banana : R.color.bn_tint), Ui.dp(c, 14), 0, 0));
+                    pickBtn.setTextColor(Ui.col(c, curDll == null ? R.color.bn_on_banana : R.color.bn_text));
+                }
+            };
+            if (pickBtn != null) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                lp.bottomMargin = Ui.dp(c, 8);
+                pickBtn.setLayoutParams(lp);
+                pickBtn.setOnClickListener(v -> ((MainActivity) c).pickLosslessDll(() -> { syncDllUi[0].run(); vis.run(); apply.run(); }));
+                box.addView(pickBtn);
+            }
+            syncDllUi[0].run();
+            int initCh = missingRequiredDll(c, titleId, choice(c, titleId)) ? FgChoice.OFF : choice(c, titleId);
+            final boolean[] reverting = {false};
+            modeGrp[0] = choice(c, new int[]{FgChoice.OFF, FgChoice.NATIVE, FgChoice.LSFG}, initCh,
+                               new String[]{Tx.s(R.string.game_off), Tx.s(R.string.game_fg_native), Tx.s(R.string.game_fg_lsfg)}, v -> {
+                if (reverting[0]) return;
+                if (v != FgChoice.OFF && missingRequiredDll(c, titleId, v)) {
+                    reverting[0] = true;
+                    pick(c, titleId, FgChoice.OFF);
+                    if (modeGrp[0] != null) modeGrp[0].check(1000);
+                    reverting[0] = false;
+                    String msg = (v == FgChoice.LSFG)
+                        ? "⚠️ Chưa có Lossless.dll! Hãy bấm nút 'Pick Lossless.dll' để chọn file trước."
+                        : "⚠️ Game này chưa hỗ trợ Native FG gốc và chưa có Lossless.dll dự phòng!";
+                    android.widget.Toast.makeText(c, msg, android.widget.Toast.LENGTH_LONG).show();
+                } else {
+                    pick(c, titleId, v);
+                }
+                syncDllUi[0].run();
+                vis.run();
+                apply.run();
+            });
+            box.addView(modeGrp[0]);
+        }
         else {   // Native FG only (it has no GPL code); LSFG named as not in this build
             box.addView(choice(c, new int[]{FgChoice.OFF, FgChoice.NATIVE}, choice(c, titleId),
                                new String[]{Tx.s(R.string.game_off), Tx.s(R.string.game_fg_native)}, v -> { pick(c, titleId, v); vis.run(); apply.run(); }));
@@ -237,7 +301,7 @@ final class Lsfg {
 
     /** The running game's settings to the host (its own, else the main screen's) */
     static void push(Context c, String titleId) {   // also the choice, and LSFG's settings with Native FG too (the host decides on the game's profile whether it runs the engine or LSFG)
-        Native.frameGenQuality(quality(c, titleId)); Native.frameGenEngine(nativeFg(c, titleId)); Native.frameGenSet(on(c, titleId), multiplier(c, titleId), target(c, titleId), flow(c, titleId));
+        Native.frameGenQuality(quality(c, titleId)); Native.frameGenEngine(nativeFg(c, titleId)); Native.frameGenSet(effectiveOn(c, titleId), multiplier(c, titleId), target(c, titleId), flow(c, titleId));
     }
     /** The overlay's word for the engine that runs (FgChoice.overlayWord: the host's status, else the pick) */
     static String overlayWord(Context c, String titleId) { return FgChoice.overlayWord(Native.frameGenStatus(), engine(c, titleId)); }

@@ -265,3 +265,12 @@ int nvn_tbuf_rows(uint64_t n, uint32_t bpb, uint32_t align, uint32_t *w, uint32_
     *row = (uint32_t)r;
     return *h == 1 || r == (uint64_t)NVN_TBUF_ROW * bpb;   // several rows must lie back to back, as the wrapped address assumes
 }
+
+int nvn_tex_storage_class(const nvn_texdesc *d, int nvn2) {
+    if (d->target == 0xA || (d->flags & 0x50)) return 0x100;
+    if (!(d->flags & 0x8)) return nvn2 ? 0x100 : 0x1FE;
+    int ms = d->samples >= 8 ? 3 : d->samples >= 4 ? 2 : d->samples >= 2 ? 1 : 0;
+    if (d->format >= 0x31 && d->format <= 0x36) return 0x120 + (d->format - 0x31) * 4 + ms;
+    int bpb = fmt_of(d->format).bpb;
+    return 0x140 + (bpb & 0x1F) * 4 + ms;
+}

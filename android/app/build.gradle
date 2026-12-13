@@ -156,7 +156,8 @@ def graphicsScaleOf = { String game ->
 // A res_levels game with res_choice rows gets "window;<choice>=<largest size>|<same choice>|…,…" (Profile.windowChoices: the choices it offers, in that order, and what each gives)
 def windowChoicesOf = { String game -> tsvRows(game, 'res_choice').collect { c -> c.collect { it.trim() }.findAll { !it.isEmpty() } }.findAll { it.size() >= 3 }
     .collect { c -> "${c[1]}=${c.drop(2).join('|')}" }.join(',') }
-def resolutionOf = { String game -> !renderOf(game).isEmpty() ? renderOf(game) : !windowTableOf(game).isEmpty() ? windowTableOf(game) : !tsvRows(game, 'window_fn').isEmpty() || !tsvRows(game, 'res_levels').isEmpty() ? 'window' + (windowChoicesOf(game).isEmpty() ? '' : ';' + windowChoicesOf(game)) : graphicsScaleOf(game) }
+def autoScaleOf = { String game -> game.startsWith('0400') ? 'scale:2560x1440=0/console,1920x1080=1/console,1280x720=0/handheld,960x540=2/handheld' : 'scale:1920x1080=1/console,1280x720=0/handheld,960x540=2/handheld' }
+def resolutionOf = { String game -> !renderOf(game).isEmpty() ? renderOf(game) : !windowTableOf(game).isEmpty() ? windowTableOf(game) : !tsvRows(game, 'window_fn').isEmpty() || !tsvRows(game, 'res_levels').isEmpty() ? 'window' + (windowChoicesOf(game).isEmpty() ? '' : ';' + windowChoicesOf(game)) : (!graphicsScaleOf(game).isEmpty() ? graphicsScaleOf(game) : autoScaleOf(game)) }
 // The RomFS checks (game.tsv romfs_check rows, as "<path>|<line>|<expected or main>", ';' between them: Profile.romfsChecks, RomfsCheck.java)
 def romfsChecksOf = { String game -> tsvRows(game, 'romfs_check').findAll { it.size() >= 4 }.collect { c -> [c[1].trim(), c[2].trim(), c[3].trim().replaceAll(/[\\"]/, ' ')].join('|') }.join(';') }
 // The profile's GPU timestamp mode (game.tsv gpu_timestamps: segment or submission, the host's default when it has no row): Game settings › GPU timing names it as "Game default"
@@ -308,6 +309,8 @@ android {
         buildConfigField 'String', 'NX_RELEASE_KIND', "\"${nxVersion.endsWith('-preview') ? 'preview' : nxReleaseKind}\""
         buildConfigField 'String', 'NX_MOVED_TO', "\"${nxMovedTo}\""
         buildConfigField 'boolean', 'NX_LSFG', "$nxLsfg"
+        def fgMvGames = nxGames.findAll { g -> tsvRows(g, 'fg_mv').any { r -> r.size() > 1 && r[1].trim() == 'on' } }.join(' ')
+        buildConfigField 'String', 'NX_FG_MV_GAMES', "\"$fgMvGames\""
         buildConfigField 'int', 'NX_MIN_SDK', "$nxMinSdk"
         // The play app and the release behave alike (saves/<id>, the user's build tag, no test switches); every other app is a test app
         buildConfigField 'boolean', 'NX_PLAY', "${nxPlay || nxLive}"

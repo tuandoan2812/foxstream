@@ -50,6 +50,7 @@ __attribute__((weak)) int dm_gfx_guest_release(uintptr_t lo, uintptr_t hi) { (vo
 __attribute__((weak)) void dm_gfx_guest_released(uintptr_t lo, uintptr_t hi, int ok) { (void)lo; (void)hi; (void)ok; }
 static void *alias_windows_thread(void *arg);
 static void *regions_thread(void *arg);
+__attribute__((weak)) void dm_host_shutdown(const char *why) { (void)why; _exit(0); }
 static void mem_init_once(void) {
     size_t pg = (size_t)getpagesize();
     if (RESERVE < 0x10000000 || DM_GAME_MEM_ALIAS > RESERVE - 0x10000000 ||
@@ -60,9 +61,31 @@ static void mem_init_once(void) {
     // a game reserves unchanged, for measuring its address regions on the Mac (the NSP script's heap check); an iPhone has no room for more than the profile's
     size_t alias = DM_GAME_MEM_ALIAS; const char *as = getenv("DM_ALIAS_SIZE");
     if (as && *as) { alias = (size_t)strtoull(as, NULL, 0); if (alias < 0x10000000 || (alias & (pg - 1))) die("DM_ALIAS_SIZE %s: at least 256 MB, in whole host pages", as); }
-    g_reserve = RESERVE - DM_GAME_MEM_ALIAS + alias;
-    // On Android at a fixed address on a 64 GiB boundary, at least 2 MiB-aligned, so the regions start where placed Vulkan memory can be mapped (plat_android.c, dm/gfx/vk_android)
-    g_as = plat_mem_reserve(g_reserve);
+    g_as = NULL;
+#if defined(__ANDROID__)
+    // Expand Android guest alias VA to console scale when DM_ALIAS_SIZE is unset: 128 GiB for Switch 2 / >4 GiB pool
+    // (Stellar Blade reserves 62 GiB at main+0x87cb254 before nnMain), 64 GiB for Switch 1 VirtualAddressMemory games,
+    // with automatic fallback if contiguous VA is tighter. PROT_NONE | MAP_NORESERVE costs 0 physical RAM.
+    if (!(as && *as)) {
+#ifdef DM_GAME_PROGRAM_ID
+        uint64_t prog_id = (uint64_t)DM_GAME_PROGRAM_ID;
+#else
+        uint64_t prog_id = 0;
+#endif
+        int sw2 = (prog_id >> 56) == 0x04 || (uint64_t)DM_GAME_APP_POOL > 0x100000000ULL;
+        size_t top = sw2 ? (size_t)0x2000000000ULL : (DM_GAME_SYS_RESOURCE ? (size_t)0x1000000000ULL : alias);
+        const size_t cands[] = { top, (size_t)0x1100000000ULL, (size_t)0x400000000ULL, alias };
+        for (unsigned ci = 0; ci < sizeof cands / sizeof *cands && !g_as; ci++) {
+            if (cands[ci] > top || cands[ci] < alias) continue;
+            size_t tr = RESERVE - DM_GAME_MEM_ALIAS + cands[ci];
+            if ((g_as = plat_mem_reserve(tr)) != NULL) { alias = cands[ci]; g_reserve = tr; }
+        }
+    }
+#endif
+    if (!g_as) {
+        g_reserve = RESERVE - DM_GAME_MEM_ALIAS + alias;
+        g_as = plat_mem_reserve(g_reserve);
+    }
     if (!g_as) die("reserve guest AS (%#llx bytes, errno %d)", (unsigned long long)g_reserve, errno);
     // Fixed partition (all inside the reserved block): alias 2.875 GB, stack 256 MB, heap the remaining 1.625 GB.
     // In newer SDKs the AddressRegionManager always takes 0x3fe00000 (~1 GB) at the start of the alias region as its node area (sdk 0x134728) before handing out regions; with a 512 MB alias region the very first AllocateAddressRegion fails (0x1803).
@@ -1133,6 +1156,11 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         uint32_t h = hle_new_transfer_memory(memory);
         if (!h) { regs[0] = 0xce01u; return 0; }
         regs[0] = 0; regs[1] = h; return 0;
+    }
+    case 0x07: {  // ExitProcess(): clean guest process termination
+        LOG("svcExitProcess: the guest ended the process");
+        dm_host_shutdown("svcExitProcess");
+        for (;;) pause();
     }
     case 0x26: {  // Break(reason, ptr, size): SDK fatal abort
         uint32_t res = (regs[1] && regs[2] >= 4) ? *(uint32_t *)regs[1] : 0;

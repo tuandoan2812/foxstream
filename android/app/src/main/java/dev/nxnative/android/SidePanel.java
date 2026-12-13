@@ -1284,7 +1284,13 @@ final class SidePanel extends FrameLayout {
                     : cap > 0 ? Tx.s(R.string.game_now_fps_capped, now, cap) : Tx.s(R.string.game_now_fps_own, now);
             fpsNow.setText(s);
         }
-        if (lsfgNow != null) { String st = Native.frameGenStatus(); int sp = st.indexOf(' '); lsfgNow.setText(Tx.s(R.string.game_now_status, sp > 0 ? st.substring(sp + 1) : st)); }
+        if (lsfgNow != null) {
+            if (Lsfg.missingRequiredDll(act, game(), Lsfg.choice(act, game()))) {
+                lsfgNow.setText("⚠️ Chưa có Lossless.dll — Đang TẮT (hãy ra Cài đặt game bấm Pick Lossless.dll)");
+            } else {
+                String st = Native.frameGenStatus(); int sp = st.indexOf(' '); lsfgNow.setText(Tx.s(R.string.game_now_status, sp > 0 ? st.substring(sp + 1) : st));
+            }
+        }
         removeCallbacks(tick);   // a change calls refresh too: one loop, not one more per change
         postDelayed(tick, 500);
     }
