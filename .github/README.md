@@ -9,10 +9,6 @@ Banana Native runs Switch and Switch 2 games from your own dumps on Android phon
 game's own ARM64 code runs on the phone's CPU, Banana Native supplies the system services it calls and translates its
 graphics to Vulkan. It is an Android port of [nxnative](https://github.com/seedds/nxnative) by seedds.
 
-> [!NOTE]
-> Unofficial and experimental. Not affiliated with Nintendo, nxnative or Eden. The project contains no Nintendo code,
-> firmware or keys and decrypts nothing: it reads only a dump of a game you own, made from your own console. Most of the
-> code was written with an AI coding assistant (Claude) and tested by hand. [More](../docs/players/about.md).
 
 ## Games
 
