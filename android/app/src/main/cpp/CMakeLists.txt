@@ -23,4 +23,4 @@ endforeach()
 
 add_library(nxpack_decoder SHARED nxpack_decoder.c)
 target_compile_options(nxpack_decoder PRIVATE -Wall -Wextra)
-target_link_libraries(nxpack_decoder PRIVATE dl nximport)
+target_link_libraries(nxpack_decoder PRIVATE dl)
