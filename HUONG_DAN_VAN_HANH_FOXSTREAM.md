@@ -1,8 +1,21 @@
-# CẨM NANG VẬN HÀNH, KIẾN TRÚC, TUỲ BIẾN GIAO DIỆN CÁO & XỬ LÝ SỰ CỐ TOÀN DIỆN — FOXSTREAM (BẢN ALL-IN-ONE V3)
+# CẨM NANG VẬN HÀNH, KIẾN TRÚC, TUỲ BIẾN GIAO DIỆN CÁO & XỬ LÝ SỰ CỐ TOÀN DIỆN — FOXSTREAM (BẢN ALL-IN-ONE V4)
 
-> **Mục đích tài liệu:** Tài liệu này đóng gói trọn bộ kiến trúc **All-In-One v3**, quy trình vận hành tự động trên GitHub Web, cách đổi giao diện/linh vật Cáo, cơ chế cập nhật OTA thẳng về điện thoại và phác đồ xử lý mọi tình huống lỗi cho dự án **FoxStream** (`tuandoan2812/foxstream`).
+> **Mục đích tài liệu:** Tài liệu này đóng gói trọn bộ kiến trúc **All-In-One v4**, quy trình vận hành tự động trên GitHub Web, cách đổi giao diện/linh vật Cáo, cơ chế cập nhật OTA thẳng về điện thoại và phác đồ xử lý mọi tình huống lỗi cho dự án **FoxStream** (`tuandoan2812/foxstream`).
 > - **Dành cho chủ dự án (`tuandoan2812`):** Thao tác 100% bằng chuột trên trình duyệt Web (Windows hoặc Điện thoại), không cần máy Mac, không cần gõ lệnh PowerShell/Terminal.
 > - **Dành cho Kỹ thuật viên hoặc bất kỳ AI nào tiếp nhận sau này:** Đọc tài liệu này là nắm trọn 100% quy tắc bất biến, cấu trúc 4 kho lưu trữ sạch và cách bảo trì lâu dài.
+
+### ✨ Điểm mới trọng tâm trên Bản All-In-One v4:
+1. **Vá lỗi văng game Switch 2 nặng ký (*ELDEN RING* & *Stellar Blade*):**
+   - **ELDEN RING Tarnished Edition (`0400F5802371E000`):** Bổ sung chuẩn phân loại vùng nhớ GPU Ampere `NVN_STORAGE_CLASS_BUFFER` (`0x100`) trong `nvn_tex_storage_class`, bảng SSBO `c0` cho Domain/Tessellation shader (`vka_bind.c` & `dmsh_reflect.py`) và bộ giải mã kho shader `.shaderbnd.dcx` / `.shaderbdlebnd.dcx` (`DFLT` + `KRAK` Oodle). *(Lưu ý: Sau khi cập nhật lên bản v4, hãy bấm **Manage › Prepare again** cho ELDEN RING để ứng dụng trích xuất đủ ~21.260 shader).*
+   - **Stellar Blade Complete Edition (`0400341027E14000`):** Mở rộng tự động không gian địa chỉ ảo (Alias VA Region) trên Android lên **128 GiB** cho Switch 2 (và **64 GiB** cho Switch 1 dùng `VirtualAddressMemory`, tốn **0 MB RAM vật lý** nhờ `MAP_NORESERVE`), xử lý dứt điểm lỗi thiếu vùng địa chỉ 62 GiB ở `nninitStartup` (`SVC 0x7`), đồng thời bổ sung lệnh shader `SURED.S32` và `LSLG` Ray Shader.
+2. **Tự động cấu hình & chọn thông minh Resolution cho 100% hồ sơ game mới:**
+   - Mọi hồ sơ game mới thu hoạch dù chưa có dòng `window_fn` hay `graphics_scale` thủ công đều được tự động gắn dải độ phân giải (`1440p / 1080p Docked / 720p Handheld / 540p`) và đổi trực tiếp ngay trong lúc chơi (SidePanel).
+   - Tự động nhận diện dung lượng RAM thiết bị: máy **> 12 GiB RAM** (như **AYN Odin 3 — 14.8 GiB**) tự động chọn **1080p Docked**; máy **<= 12 GiB RAM** tự động chọn **720p Handheld** để chống tràn VRAM.
+3. **Chống "chạy ảo" Frame Generation + Nút `📂 Pick Lossless.dll` trực diện:**
+   - Gắn băng-rôn trạng thái + nút **`📂 Pick Lossless.dll (Chọn file)`** nổi bật ngay đầu bảng **Frame Generation** (cả ở **Settings** ngoài sảnh lẫn **Game Settings** của từng game).
+   - Khi chưa có tệp `Lossless.dll`, hệ thống **chặn bật ảo** `LSFG` (hoặc `Native FG` trên các game chưa hỗ trợ `fg_mv` gốc), tự trả về **Off**, hiện thông báo rõ **`Chưa có Lossless.dll (Tắt)`** và truyền `DM_LSFG=0` xuống nhân C.
+4. **Quy chuẩn định dạng gói Game đầu vào (Không dùng `prod.keys` / `title.keys`):**
+   - FoxStream giữ nguyên kiến trúc chỉ đọc dữ liệu phẳng không mã hoá (**`.nup`**, gói **NSP không mã hoá / không chứa vé `.tik`**, hoặc thư mục giải nén sẵn **`exefs/` + `romfs/`**). Dự án không tích hợp cơ chế nạp khoá `prod.keys` / `title.keys` để giải mã trực tiếp các gói thương mại có bảo vệ DRM.
 
 ---
 
@@ -30,14 +43,14 @@ Trong cộng đồng Switch/Switch 2 trên Android hiện có **2 trường phá
 | Dự án | Bản chất kỹ thuật | Ưu điểm & Nhược điểm | Cách FoxStream tận dụng |
 | :--- | :--- | :--- | :--- |
 | **FoxStream** *(Nền TDnative + Peanuts + nxnative)* | **Pure Native Recompiler (Chạy mã gốc ARM64 trực tiếp, không qua giả lập)** | Tốc độ tối đa, mát máy, tiết kiệm RAM/Pin, có sẵn bộ nâng nét FSR3 / FrameGen LSFG và >255 game Native. Chỉ chạy các game có hồ sơ trong `dm/games/*`. | **Là trái tim chính của dự án bạn.** Tự động gom toàn bộ game Switch 1 từ Peanuts + Switch 2 từ nxnative. |
-| **Lichii** *(PC/Linux/Mac)* & **Hokkaido** *(Lichii cho Android)* | **Trình Giả Lập C++ truyền thống** (nhánh con của `Yuzu → Eden → Eglantine`), viết bằng C++20/Kotlin. Từ bản 0.7.0, Hokkaido nhúng thêm APK Banana Native vào bên trong làm "Động cơ phụ số 2". | Chạy tạm được một số game chưa có hồ sơ Native (ở 0.5x độ phân giải, rất nặng máy/ngốn RAM 12–16 GB). Cây thư mục C++ khác 100% với FoxStream nên **không được trộn code C++ vào kho `foxstream`**. | Các tính năng tuỳ biến hay mà bạn thấy (đổi bố cục màn hình chính, hình nền cá nhân, tinh chỉnh `env.txt`, chọn GPU Driver trực tuyến, chủ đề màu sắc) **đều đã có sẵn hoặc được nâng cấp vượt trội ngay trong FoxStream v3**! |
-| **Adreno-Tools-Drivers** (`tuandoan2812`) | **Kho biên dịch Driver GPU Turnip `.zip` (Mesa)** nhánh `A8xx`. | Bắt buộc giữ **tách biệt mã nguồn 100%** với `foxstream`. | Trong FoxStream v3, mục **GPU Driver › Install… › Download…** đã ghim kho **`tuandoan2812/Adreno-Tools-Drivers`** lên **vị trí số 1 trên cùng** để bạn bấm tải 1 chạm ngay trong ứng dụng! |
+| **Lichii** *(PC/Linux/Mac)* & **Hokkaido** *(Lichii cho Android)* | **Trình Giả Lập C++ truyền thống** (nhánh con của `Yuzu → Eden → Eglantine`), viết bằng C++20/Kotlin. Từ bản 0.7.0, Hokkaido nhúng thêm APK Banana Native vào bên trong làm "Động cơ phụ số 2". | Chạy tạm được một số game chưa có hồ sơ Native (ở 0.5x độ phân giải, rất nặng máy/ngốn RAM 12–16 GB). Cây thư mục C++ khác 100% với FoxStream nên **không được trộn code C++ vào kho `foxstream`**. | Các tính năng tuỳ biến hay mà bạn thấy (đổi bố cục màn hình chính, hình nền cá nhân, tinh chỉnh `env.txt`, chọn GPU Driver trực tuyến, chủ đề màu sắc) **đều đã có sẵn hoặc được nâng cấp vượt trội ngay trong FoxStream v4**! |
+| **Adreno-Tools-Drivers** (`tuandoan2812`) | **Kho biên dịch Driver GPU Turnip `.zip` (Mesa)** nhánh `A8xx`. | Bắt buộc giữ **tách biệt mã nguồn 100%** với `foxstream`. | Trong FoxStream v4, mục **GPU Driver › Install… › Download…** đã ghim kho **`tuandoan2812/Adreno-Tools-Drivers`** lên **vị trí số 1 trên cùng** để bạn bấm tải 1 chạm ngay trong ứng dụng! |
 
 ---
 
 ## PHẦN 2. TUỲ BIẾN GIAO DIỆN HÌNH CÁO & CÁ NHÂN HOÁ ĐẶC SẮC (KHÔNG BAO GIỜ MẤT KHI SYNC)
 
-Ở bản gốc, ứng dụng mang hình trái chuối vàng (`ic_banana*.xml`) và tông vàng-xanh lá. Với **FoxStream v3**, kịch bản `foxstream_sync.py` tự động biến đổi toàn diện nhận diện thương hiệu ngay cuối mỗi lần Sync/Build:
+Ở bản gốc, ứng dụng mang hình trái chuối vàng (`ic_banana*.xml`) và tông vàng-xanh lá. Với **FoxStream v4**, kịch bản `foxstream_sync.py` tự động biến đổi toàn diện nhận diện thương hiệu ngay cuối mỗi lần Sync/Build:
 
 ### Cách 1: Đổi giữa 3 Chủ đề Cáo dựng sẵn chỉ bằng 1 cú click (Khuyên dùng)
 Khi chạy **Auto Sync** hoặc **Build APK**, ở ô chọn **`ui_theme`**, bạn có sẵn **3 bộ giao diện Cáo Vector độ nét vô cực**:
@@ -68,7 +81,7 @@ Ngay trong ứng dụng **FoxStream** trên điện thoại, mở **Settings (bi
 
 ### Thiết lập 1 lần duy nhất cho Chữ Ký Số Vĩnh Viễn (Chỉ mất 20 giây trên Web — Không cần PC!)
 Trước đây muốn phát hành bản chính thức (`dev.foxstream.android`, không có chữ `T` nhỏ ở góc icon và dùng được tự động cập nhật trong app), bạn phải gõ lệnh `keytool` phức tạp trên máy tính.
-**Nay ở bản v3, bạn chỉ cần nhập ĐÚNG 1 MẬT KHẨU trên web GitHub:**
+**Nay ở bản v4, bạn chỉ cần nhập ĐÚNG 1 MẬT KHẨU trên web GitHub:**
 1. Mở: `https://github.com/tuandoan2812/foxstream/settings/secrets/actions`
 2. Bấm nút xanh **New repository secret**:
    - **Name:** `FOXSTREAM_SIGN_SECRET`
@@ -125,7 +138,7 @@ Mỗi lần **Auto Sync** chạy, kịch bản sẽ tự động thử áp chún
 Nếu sau khi hết gói dùng thử hiện tại bạn cần nhờ bất kỳ AI miễn phí nào hỗ trợ, chỉ cần đính kèm tệp **`HUONG_DAN_VAN_HANH_FOXSTREAM.md`** này và dán đoạn sau:
 
 ```text
-Tôi đang vận hành dự án Android "FoxStream" (bản All-In-One v3) tại https://github.com/tuandoan2812/foxstream (nhánh android) hoàn toàn trên giao diện Web GitHub.
+Tôi đang vận hành dự án Android "FoxStream" (bản All-In-One v4) tại https://github.com/tuandoan2812/foxstream (nhánh android) hoàn toàn trên giao diện Web GitHub.
 Toàn bộ kiến trúc Gương Sạch 2 Tầng (TDnative, peanuts_custom nhánh dev, nxnative_custom nhánh main), cơ chế tự chữa lành + giao diện Cáo + ký số tất định của scripts/foxstream_sync.py và các workflow đã được ghi đầy đủ trong tệp HUONG_DAN_VAN_HANH_FOXSTREAM.md đính kèm.
 
 Quy tắc bắt buộc:
