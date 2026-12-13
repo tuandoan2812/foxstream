@@ -1,4 +1,4 @@
-// libnximport's JNI: dev.peanuts.importer.Native (static natives). Every call returns 0 on success, -1 with Native.lastError() set.
+// libnximport's JNI: dev.nxnative.android.NativeImporter (static natives). Every call returns 0 on success, -1 with NativeImporter.lastError() set.
 //   static native int    keys(String prodKeysPath);
 //   static native String probe(String file);                                  // a JSON array of {title_id, app_id, kind, version, name, publisher}; null on failure
 //   static native int    icon(String file, String titleId, String outPng);     // titleId may be null (the first title with an icon)
@@ -33,11 +33,11 @@ static int json_raw(char **buf, size_t *n, size_t *cap, const char *s) {
 static const char *cstr(JNIEnv *env, jstring s) { return s ? (*env)->GetStringUTFChars(env, s, NULL) : NULL; }
 static void cfree(JNIEnv *env, jstring s, const char *c) { if (s && c) (*env)->ReleaseStringUTFChars(env, s, c); }
 
-JNIEXPORT jint JNICALL Java_dev_peanuts_importer_Native_keys(JNIEnv *env, jclass cls, jstring path) {
+JNIEXPORT jint JNICALL Java_dev_nxnative_android_NativeImporter_keys(JNIEnv *env, jclass cls, jstring path) {
     const char *p = cstr(env, path); int rc = p ? nximport_keys(p) : -1; cfree(env, path, p); return rc;
 }
 
-JNIEXPORT jstring JNICALL Java_dev_peanuts_importer_Native_probe(JNIEnv *env, jclass cls, jstring file) {
+JNIEXPORT jstring JNICALL Java_dev_nxnative_android_NativeImporter_probe(JNIEnv *env, jclass cls, jstring file) {
     const char *p = cstr(env, file); if (!p) return NULL;
     NxImportInfo *info = NULL; int n = 0; jstring out = NULL;
     if (!nximport_probe_all(p, &info, &n)) {
@@ -57,7 +57,7 @@ JNIEXPORT jstring JNICALL Java_dev_peanuts_importer_Native_probe(JNIEnv *env, jc
     free(info); cfree(env, file, p); return out;
 }
 
-JNIEXPORT jint JNICALL Java_dev_peanuts_importer_Native_icon(JNIEnv *env, jclass cls, jstring file, jstring tid, jstring out) {
+JNIEXPORT jint JNICALL Java_dev_nxnative_android_NativeImporter_icon(JNIEnv *env, jclass cls, jstring file, jstring tid, jstring out) {
     const char *f = cstr(env, file), *t = cstr(env, tid), *o = cstr(env, out);
     int rc = f && o ? nximport_icon(f, t, o) : -1;
     cfree(env, file, f); cfree(env, tid, t); cfree(env, out, o); return rc;
@@ -72,7 +72,7 @@ static void jprogress(void *user, const char *step, long long done, long long to
     if ((*c->env)->ExceptionCheck(c->env)) (*c->env)->ExceptionClear(c->env);   // a throwing callback does not stop the writer
 }
 
-JNIEXPORT jint JNICALL Java_dev_peanuts_importer_Native_writeNup(JNIEnv *env, jclass cls, jstring out, jobjectArray inputs, jstring base, jlong update, jobjectArray without, jobject cb) {
+JNIEXPORT jint JNICALL Java_dev_nxnative_android_NativeImporter_writeNup(JNIEnv *env, jclass cls, jstring out, jobjectArray inputs, jstring base, jlong update, jobjectArray without, jobject cb) {
     const char *o = cstr(env, out), *b = cstr(env, base); int n = inputs ? (*env)->GetArrayLength(env, inputs) : 0, w = without ? (*env)->GetArrayLength(env, without) : 0, rc = -1;
     // the inputs' strings, then the left-out add-ons'
     const char **in = calloc((size_t)(n + w) + 1, sizeof *in); jstring *js = calloc((size_t)(n + w) + 1, sizeof *js);
@@ -87,20 +87,20 @@ JNIEXPORT jint JNICALL Java_dev_peanuts_importer_Native_writeNup(JNIEnv *env, jc
     free(in); free(js); cfree(env, out, o); cfree(env, base, b); return rc;
 }
 
-JNIEXPORT jint JNICALL Java_dev_peanuts_importer_Native_firmwareFonts(JNIEnv *env, jclass cls, jstring dir, jstring out) {
+JNIEXPORT jint JNICALL Java_dev_nxnative_android_NativeImporter_firmwareFonts(JNIEnv *env, jclass cls, jstring dir, jstring out) {
     const char *d = cstr(env, dir), *o = cstr(env, out); int rc = d && o ? nximport_firmware_fonts(d, o) : -1;
     cfree(env, dir, d); cfree(env, out, o); return rc;
 }
 
-JNIEXPORT jstring JNICALL Java_dev_peanuts_importer_Native_lastError(JNIEnv *env, jclass cls) {
+JNIEXPORT jstring JNICALL Java_dev_nxnative_android_NativeImporter_lastError(JNIEnv *env, jclass cls) {
     return (*env)->NewStringUTF(env, nximport_last_error());
 }
 
-JNIEXPORT void JNICALL Java_dev_peanuts_importer_Native_setThreads(JNIEnv *env, jclass cls, jint n) { nximport_set_threads((int)n); }
+JNIEXPORT void JNICALL Java_dev_nxnative_android_NativeImporter_setThreads(JNIEnv *env, jclass cls, jint n) { nximport_set_threads((int)n); }
 // Stop (issue #149): any thread; writeNup then returns -1 within about a second ("the import was stopped"). on = false before an import starts
-JNIEXPORT void JNICALL Java_dev_peanuts_importer_Native_cancel(JNIEnv *env, jclass cls, jboolean on) { nximport_cancel(on ? 1 : 0); }
+JNIEXPORT void JNICALL Java_dev_nxnative_android_NativeImporter_cancel(JNIEnv *env, jclass cls, jboolean on) { nximport_cancel(on ? 1 : 0); }
 
-JNIEXPORT jint JNICALL Java_dev_peanuts_importer_Native_extractExefs(JNIEnv *env, jclass cls, jstring outDir, jobjectArray inputs, jstring base, jobject cb) {
+JNIEXPORT jint JNICALL Java_dev_nxnative_android_NativeImporter_extractExefs(JNIEnv *env, jclass cls, jstring outDir, jobjectArray inputs, jstring base, jobject cb) {
     const char *o = cstr(env, outDir), *b = cstr(env, base); int n = inputs ? (*env)->GetArrayLength(env, inputs) : 0, rc = -1;
     const char **in = calloc(n ? (size_t)n : 1, sizeof *in); jstring *js = calloc(n ? (size_t)n : 1, sizeof *js);
     if (o && b && in && js) {
@@ -113,7 +113,7 @@ JNIEXPORT jint JNICALL Java_dev_peanuts_importer_Native_extractExefs(JNIEnv *env
     free(in); free(js); cfree(env, outDir, o); cfree(env, base, b); return rc;
 }
 
-JNIEXPORT jbyteArray JNICALL Java_dev_peanuts_importer_Native_readRomfsFile(JNIEnv *env, jclass cls, jstring spec, jstring relPath, jint maxBytes) {
+JNIEXPORT jbyteArray JNICALL Java_dev_nxnative_android_NativeImporter_readRomfsFile(JNIEnv *env, jclass cls, jstring spec, jstring relPath, jint maxBytes) {
     const char *s = cstr(env, spec), *p = cstr(env, relPath);
     jbyteArray out = NULL;
     if (s && p && maxBytes > 0) {
