@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""FoxStream All-In-One v3 self-driving, self-healing automation helper (Zero-AI needed):
+"""FoxStream All-In-One v4 self-driving, self-healing automation helper (Zero-AI needed):
 - --rebrand [--theme <name>]: Apply FoxStream package ID, app name, APK filename, Updater repo,
   #1 Adreno-Tools-Drivers entry in DriverFetch.java, FoxStream Kitsune Fox vector mascots & palettes,
-  and optional drop-in PNG icon (foxstream_brand/custom_icon.png).
+  optional drop-in PNG icon (foxstream_brand/custom_icon.png), Switch 2 runtime fixes (ELDEN RING
+  NVN2 GetStorageClass / DS SSBO / CGSB DCX shader split + Stellar Blade 128 GiB Android VA alias &
+  svcExitProcess), Auto-Resolution configuration & smart RAM-aware default selection, and Honest
+  Frame Generation UI with prominent Pick Lossless.dll button.
 - --reconcile-tdnative: Ensure any game officially supported on Android in TDnative matches TDnative cleanly.
 - --harvest-peanuts <git_ref>: Auto-import & self-heal Android-ready Switch 1/2 profiles from peanuts_custom/dev.
 - --harvest-nxnative <git_ref>: Auto-import & self-heal Switch 2 (0400*) profiles from nxnative_custom/main.
@@ -10,7 +13,8 @@
   from peanuts_custom & nxnative_custom (plus foxstream_brand/extra_commits.txt), auto-skipping any conflict or test failure.
 - --enable-from <git_ref>: Auto-create readiness.tsv (status bring-up) for newly ported game profiles.
 - --sync-games: Keep android/app/gradle.properties nxGames in exact sync with dm/games/*/readiness.tsv.
-- --sync-chain: Rebuild portable dmsh_xlate DLLs on Linux when C# sources change, update dmsh_chain.lock, and refresh C headers.
+- --sync-chain: Apply translator/reflector upgrades (DMSH_C0_SSBO_DS, SURED.S32), rebuild portable dmsh_xlate DLLs
+  on Linux when C# sources change, update dmsh_chain.lock, and refresh C headers.
 - --self-test: Run repository test suites and automatically quarantine/rollback any harvested profile that fails a test.
 - --print-games <scope>: Print comma-separated Title IDs for Gradle -PnxGames (all, switch2_fast, personal_fast, custom).
 - --gen-keystore <out.p12>: Generate a 100% deterministic RSA-2048 PKCS12 Android signing keystore from a plain-text seed.
@@ -312,7 +316,6 @@ def build_fox_vector_xml(t: dict, happy: bool) -> str:
 
 
 def build_fox_mono_xml(happy: bool) -> str:
-    # Unified single outer contour (no overlapping ear-head subpaths) + clean evenOdd interior cutouts
     outer = (
         "M54,34 C55.5,34 57,34.2 58.4,34.5 L75,25 L77.2,45.2 "
         "C79.8,48.6 81.3,52.6 82,57 C84,65 74,73 54,81 "
@@ -388,7 +391,6 @@ def apply_fox_theme_and_icon(theme_name: str) -> None:
         (draw_dir / "ic_banana_mono.xml").write_text(build_fox_mono_xml(happy=False), encoding="utf-8")
         (draw_dir / "ic_banana_happy_mono.xml").write_text(build_fox_mono_xml(happy=True), encoding="utf-8")
 
-        # Optional drop-in custom PNG icon support (foxstream_brand/custom_icon.png)
         fg_xml = draw_dir / "ic_launcher_foreground.xml"
         nodpi_dir = RES_DIR / "drawable-nodpi"
         custom_dst = nodpi_dir / "ic_fox_custom.png"
@@ -397,7 +399,6 @@ def apply_fox_theme_and_icon(theme_name: str) -> None:
             try:
                 from PIL import Image  # type: ignore
                 im = Image.open(CUSTOM_ICON_PNG).convert("RGBA")
-                # Place inside 108dp canvas (432x432) within 68dp safe zone (272x272) so launcher masks never crop it
                 canvas = Image.new("RGBA", (432, 432), (0, 0, 0, 0))
                 im.thumbnail((280, 280), Image.Resampling.LANCZOS)
                 ox = (432 - im.width) // 2
@@ -438,6 +439,584 @@ def apply_fox_theme_and_icon(theme_name: str) -> None:
     print(f"[foxstream] Applied FoxStream Kitsune mascot & {theme_name!r} UI palette")
 
 
+# ---------------------------------------------------------------------------
+# All-In-One v4 Runtime & UI Enhancements (100% Idempotent)
+# ---------------------------------------------------------------------------
+def patch_elden_ring_host_and_split() -> None:
+    """Fix ELDEN RING Tarnished Edition (0400F5802371E000) NVN2 GetStorageClass crash (main+0x18cb844),
+    Android Vulkan domain-shader c0 SSBO binding, and FromSoftware CGSB/BND4/DCX + UE RT shader splitting."""
+    tex_h = REPO / "dm/gfx/nvn/nvn_tex.h"
+    if tex_h.is_file():
+        txt = tex_h.read_text(encoding="utf-8")
+        if "nvn_tex_storage_class" not in txt:
+            txt = txt.rstrip() + (
+                "\n// NVNstorageClass for a texture descriptor: 0x100 (NVN_STORAGE_CLASS_BUFFER) for linear/buffer textures"
+                " and (on NVN2/Ampere, nvn2 != 0) all non-compressible textures;\n"
+                "// generic block-linear (0x1FE) for NVN1/Maxwell non-compressible block-linear; distinct classes for compressible\n"
+                "int nvn_tex_storage_class(const nvn_texdesc *d, int nvn2);\n"
+            )
+            tex_h.write_text(txt, encoding="utf-8")
+            print("[foxstream] Patched dm/gfx/nvn/nvn_tex.h: declared nvn_tex_storage_class")
+
+    tex_c = REPO / "dm/gfx/nvn/nvn_tex.c"
+    if tex_c.is_file():
+        txt = tex_c.read_text(encoding="utf-8")
+        if "int nvn_tex_storage_class(" not in txt:
+            txt = txt.rstrip() + """
+
+int nvn_tex_storage_class(const nvn_texdesc *d, int nvn2) {
+    if (d->target == 0xA || (d->flags & 0x50)) return 0x100;
+    if (!(d->flags & 0x8)) return nvn2 ? 0x100 : 0x1FE;
+    int ms = d->samples >= 8 ? 3 : d->samples >= 4 ? 2 : d->samples >= 2 ? 1 : 0;
+    if (d->format >= 0x31 && d->format <= 0x36) return 0x120 + (d->format - 0x31) * 4 + ms;
+    int bpb = fmt_of(d->format).bpb;
+    return 0x140 + (bpb & 0x1F) * 4 + ms;
+}
+"""
+            tex_c.write_text(txt, encoding="utf-8")
+            print("[foxstream] Patched dm/gfx/nvn/nvn_tex.c: implemented nvn_tex_storage_class (NVN2 0x100)")
+
+    hle_nvn = REPO / "dm/gfx/nvn/hle_nvn.c"
+    if hle_nvn.is_file():
+        txt = hle_nvn.read_text(encoding="utf-8")
+        orig = txt
+        old_b = "NVN(nvnTextureBuilderGetStorageClass, NVNstorageClass, const NVNtextureBuilder *b) { (void)b; return 0; }"
+        new_b = "NVN(nvnTextureBuilderGetStorageClass, NVNstorageClass, const NVNtextureBuilder *b) { return (NVNstorageClass)nvn_tex_storage_class(&TB(b)->d, dm_sdk_ounce()); }"
+        old_t = "NVN(nvnTextureGetStorageClass, NVNstorageClass, const NVNtexture *t) { (void)t; return 0; }"
+        new_t = "NVN(nvnTextureGetStorageClass, NVNstorageClass, const NVNtexture *t) { return (NVNstorageClass)nvn_tex_storage_class(&CTX(t)->d, dm_sdk_ounce()); }"
+        if old_b in txt:
+            txt = txt.replace(old_b, new_b, 1)
+        if old_t in txt:
+            txt = txt.replace(old_t, new_t, 1)
+        if txt != orig:
+            hle_nvn.write_text(txt, encoding="utf-8")
+            print("[foxstream] Patched dm/gfx/nvn/hle_nvn.c: wired NVN GetStorageClass to nvn_tex_storage_class")
+
+    vka_bind = REPO / "dm/gfx/vk_android/vka_bind.c"
+    if vka_bind.is_file():
+        txt = vka_bind.read_text(encoding="utf-8")
+        old_c0 = "st == 5 ? DMSH_C0_SSBO_CS :"
+        new_c0 = "(st == 4 || st == 5) ? DMSH_C0_SSBO_CS :"
+        if old_c0 in txt and "(st == 4 || st == 5)" not in txt:
+            txt = txt.replace(old_c0, new_c0, 1)
+            vka_bind.write_text(txt, encoding="utf-8")
+            print("[foxstream] Patched dm/gfx/vk_android/vka_bind.c: enabled c0 SSBO table for stage 4 (domain shaders)")
+
+    ss_file = REPO / "dm/gfx/tools/shader_split.py"
+    if ss_file.is_file():
+        ss = ss_file.read_text(encoding="utf-8")
+        ss_orig = ss
+        if "def cgsb_shader(" not in ss:
+            ss = ss.replace(
+                "BHD5, DCX, BND3 = b'BHD5', b'DCX\\0', b'BND3'",
+                "BHD5, DCX, BND3, BND4, CGSB = b'BHD5', b'DCX\\0', b'BND3', b'BND4', b'CGSB'",
+                1,
+            )
+            old_undcx = (
+                "    if d[0x28:0x2c] != b'DFLT' or d[0x44:0x48] != b'DCA\\0': red(f'{label}: DCX method {d[0x28:0x2c]}: only DFLT is known')\n"
+                "    out = zlib.decompress(d[0x4c:0x4c + csz])\n"
+                "    if len(out) != n: red(f'{label}: DCX holds {len(out):#x} bytes, its header says {n:#x}')\n"
+                "    return out\n"
+            )
+            new_undcx = (
+                "    method = d[0x28:0x2c]\n"
+                "    if d[0x44:0x48] != b'DCA\\0' or method not in (b'DFLT', b'KRAK'): red(f'{label}: DCX method {method}: only DFLT and KRAK are known')\n"
+                "    body = d[0x4c:0x4c + csz]\n"
+                "    out = zlib.decompress(body) if method == b'DFLT' else oodle(body, n)\n"
+                "    if len(out) != n: red(f'{label}: DCX holds {len(out):#x} bytes, its header says {n:#x}')\n"
+                "    return out\n\n"
+                "def bnd4_members(d, label):\n"
+                "    cnt, hdr_sz, _, ent_sz, _ = struct.unpack_from('<IQ8sQQ', d, 0x0c)\n"
+                "    uni, fmt = d[0x30], d[0x31]\n"
+                "    if fmt not in (0x54, 0x74) or ent_sz != 0x24: red(f'{label}: BND4 format {fmt:#x}, entry size {ent_sz:#x}: only formats 0x54 / 0x74 with 0x24-byte entries are known')\n"
+                "    if hdr_sz + cnt * ent_sz > len(d): red(f'{label}: BND4 entry table past end')\n"
+                "    for i in range(cnt):\n"
+                "        _, _, csz, usz, off, _, nm = struct.unpack_from('<IIQQIII', d, hdr_sz + ent_sz * i)\n"
+                "        if csz != usz: red(f'{label}: BND4 entry {i} is compressed ({csz:#x} of {usz:#x} bytes)')\n"
+                "        if off + csz > len(d): red(f'{label}: BND4 entry {i} past end ({off:#x}+{csz:#x} > {len(d):#x})')\n"
+                "        if uni:\n"
+                "            end = nm\n"
+                "            while end + 1 < len(d) and d[end:end + 2] != b'\\0\\0': end += 2\n"
+                "            name = d[nm:end].decode('utf-16-le', 'replace').replace('\\\\', '/')\n"
+                "        else:\n"
+                "            end = d.find(b'\\0', nm)\n"
+                "            name = d[nm:len(d) if end < 0 else end].decode('shift-jis', 'replace').replace('\\\\', '/')\n"
+                "        yield name, d[off:off + csz]\n\n"
+                "def cgsb_shader(d, label):\n"
+                "    if len(d) < 0x68 or d[:4] != CGSB: return []\n"
+                "    _, bom, _, _, _, nvn_off = struct.unpack_from('<4sIHHIQ', d, 0)\n"
+                "    if bom != 0x00112233 or nvn_off + 0x50 > len(d) or d[nvn_off:nvn_off + 4] != b'NVN ':\n"
+                "        red(f'{label}: unsupported CGSB header')\n"
+                "    code_off, code_sz, ctl_off, ctl_sz = struct.unpack_from('<4Q', d, nvn_off + 0x10)\n"
+                "    ctl = span(d, ctl_off, ctl_sz, label)\n"
+                "    code = span(d, code_off, code_sz, label)\n"
+                "    if not nvn2_ctl(ctl): red(f'{label}: CGSB control section is not NVN2')\n"
+                "    st = nvn2_stage(ctl, code)\n"
+                "    if not st: red(f'{label}: CGSB shader stage unknown')\n"
+                "    if why := check(label, st, ctl, code): red(f'{label}: {why}')\n"
+                "    return [(label, st, ctl, code)]\n\n"
+                "def cgsb_scan(d, label):\n"
+                "    out, pos = [], 0\n"
+                "    sig = b'CGSB\\x33\\x22\\x11\\x00'\n"
+                "    while (p := d.find(sig, pos)) >= 0:\n"
+                "        pos = p + 4\n"
+                "        if p + 0x68 > len(d): break\n"
+                "        nvn_off = struct.unpack_from('<Q', d, p + 0x10)[0]\n"
+                "        if nvn_off != 0x18 or d[p + nvn_off:p + nvn_off + 4] != b'NVN ': continue\n"
+                "        code_off, code_sz, ctl_off, ctl_sz = struct.unpack_from('<4Q', d, p + nvn_off + 0x10)\n"
+                "        end = max(code_off + code_sz, ctl_off + ctl_sz)\n"
+                "        if end <= len(d) - p:\n"
+                "            out += cgsb_shader(d[p:p + end], f'{label}#CGSB@{p:#x}')\n"
+                "    return out\n\n"
+                "def dcx_bnd4_shaders(d, label, out):\n"
+                "    d = undcx(d, label)\n"
+                "    if d[:4] != BND4: return\n"
+                "    for nm, b in bnd4_members(d, label):\n"
+                "        if b[:4] == BND4:\n"
+                "            for snm, sb in bnd4_members(b, f'{label}/{nm}'):\n"
+                "                if sb[:4] == CGSB: out += cgsb_shader(sb, f'{label}/{nm}/{snm}')\n"
+                "                elif sb[:4] == GLSLC_MAGIC: out += glslc_shaders(sb, f'{label}/{nm}/{snm}')\n"
+                "        elif b[:4] == CGSB:\n"
+                "            out += cgsb_shader(b, f'{label}/{nm}')\n"
+                "        elif b[:4] == GLSLC_MAGIC:\n"
+                "            out += glslc_shaders(b, f'{label}/{nm}')\n"
+            )
+            if old_undcx in ss:
+                ss = ss.replace(old_undcx, new_undcx, 1)
+            dcx_anchor = "    if head[:4] == BND2:"
+            dcx_hook = (
+                "    if head[:4] == DCX:\n"
+                "        if rel.lower().endswith(('.shaderbnd.dcx', '.shaderbdlebnd.dcx')):\n"
+                "            with open(path, 'rb') as f: dcx_bnd4_shaders(f.read(), '/' + rel, found)\n"
+                "        return rel, uniq_keys(found), var_pairs(found), trees\n"
+            )
+            if dcx_anchor in ss:
+                ss = ss.replace(dcx_anchor, dcx_hook + dcx_anchor, 1)
+            rgxd_line = "if RGXD in img: found += rgxd_shaders(img, 'main' + ('@' + tag if tag else ''))"
+            if rgxd_line in ss:
+                ss = ss.replace(
+                    rgxd_line,
+                    rgxd_line + "\n        if CGSB in img: found += cgsb_scan(img, 'main' + ('@' + tag if tag else ''))",
+                    1,
+                )
+
+        if "UE_RT_TAG" not in ss and "UE_TAG ={'SV': 'vs'" in ss:
+            ss = ss.replace(
+                "UE_TAG ={'SV': 'vs', 'SH': 'hs', 'SD': 'ds', 'SG': 'gs', 'SP': 'ps', 'SC': 'cs'}",
+                "UE_TAG ={'SV': 'vs', 'SH': 'hs', 'SD': 'ds', 'SG': 'gs', 'SP': 'ps', 'SC': 'cs'}\nUE_RT_TAG = {b'S3': 6, b'S2': 7, b'S1': 8}",
+                1,
+            )
+            rt_anchor = "        s = d[a['code'] + off:a['code'] + off + size]\n        rec = uepak.lslg(s)"
+            rt_block = (
+                "        s = d[a['code'] + off:a['code'] + off + size]\n"
+                "        rt_frequency = UE_RT_TAG.get(s[4:6]) if s.startswith(b'LSLG') else None\n"
+                "        if rt_frequency is not None:\n"
+                "            if rt_frequency != fr: red(f'{label}: shader {i} has ray tag {s[4:6]!r} but frequency {fr}')\n"
+                "            modules = uepak.lslg_rt_records(s)\n"
+                "            if modules is None: red(f'{label}: shader {i} has invalid LSLG ray module ranges')\n"
+                "            for j, (ctl, code) in enumerate(modules):\n"
+                "                where = f'{label}#UE{i}#RT{j}'\n"
+                "                if why := check(where, 'rt', ctl, code): red(f'{where}: {why}')\n"
+                "                out.append((where, 'rt', ctl, code))\n"
+                "            continue\n"
+                "        rec = uepak.lslg(s)"
+            )
+            if rt_anchor in ss:
+                ss = ss.replace(rt_anchor, rt_block, 1)
+
+        if ss != ss_orig:
+            ss_file.write_text(ss, encoding="utf-8")
+            print("[foxstream] Patched dm/gfx/tools/shader_split.py: added CGSB/BND4/DCX & UE RT shader readers")
+
+    pg_file = REPO / "dm/games/profile_guess.py"
+    if pg_file.is_file():
+        pg = pg_file.read_text(encoding="utf-8")
+        if "oodle_dcx" not in pg and "oodle_idcl=0, *," in pg:
+            pg_orig = pg
+            pg = pg.replace("oodle_idcl=0, *,", "oodle_idcl=0, oodle_dcx=0, *,", 1)
+            pg = pg.replace("or visual_concepts or oodle_idcl),", "or visual_concepts or oodle_idcl or oodle_dcx),", 1)
+            pg = pg.replace(
+                "f'{oodle_idcl} id Tech .resources archive(s) with compressed render programs' if oodle_idcl else",
+                "f'{oodle_idcl} id Tech .resources archive(s) with compressed render programs' if oodle_idcl else\n                            f'{oodle_dcx} FromSoftware DCX shader bundle(s) with Oodle Kraken (KRAK)' if oodle_dcx else",
+                1,
+            )
+            pg = pg.replace("    oodle_idcl: int\n", "    oodle_idcl: int\n    oodle_dcx: int\n", 1)
+            pg = pg.replace("legacy_paks = oodle_idcl = 0", "legacy_paks = oodle_idcl = oodle_dcx = 0", 1)
+            pg = pg.replace(
+                "                        elif n.endswith('.pak'):\n                            has_pak = True\n",
+                "                        elif n.endswith('.pak'):\n                            has_pak = True\n"
+                "                        elif n.lower().endswith(('.shaderbnd.dcx', '.shaderbdlebnd.dcx')) and len(head) == 0x20 and head[:4] == b'DCX\\0':\n"
+                "                            oodle_dcx += _read_exact(f, 0x0c)[0x08:0x0c] == b'KRAK'\n",
+                1,
+            )
+            pg = pg.replace("'oodle_idcl': oodle_idcl}", "'oodle_idcl': oodle_idcl, 'oodle_dcx': oodle_dcx}", 1)
+            if pg != pg_orig:
+                pg_file.write_text(pg, encoding="utf-8")
+                print("[foxstream] Patched dm/games/profile_guess.py: added KRAK DCX Oodle detection")
+
+
+def patch_android_alias_and_svc_exit() -> None:
+    """Fix Stellar Blade (0400341027E14000) & other Switch 2 / UE5 games that reserve up to 62+ GiB in the
+    guest alias VA region during nninitStartup, plus clean svcExitProcess (SVC 0x07) handling."""
+    hle_svc = REPO / "dm/host/hle_svc.c"
+    if not hle_svc.is_file():
+        return
+    txt = hle_svc.read_text(encoding="utf-8")
+    orig = txt
+
+    if "dm_host_shutdown" not in txt and "static void mem_init_once(void) {" in txt:
+        txt = txt.replace(
+            "static void mem_init_once(void) {",
+            "__attribute__((weak)) void dm_host_shutdown(const char *why) { (void)why; _exit(0); }\nstatic void mem_init_once(void) {",
+            1,
+        )
+
+    old_reserve = (
+        "    g_reserve = RESERVE - DM_GAME_MEM_ALIAS + alias;\n"
+        "    // On Android at a fixed address on a 64 GiB boundary, at least 2 MiB-aligned, so the regions start where placed Vulkan memory can be mapped (plat_android.c, dm/gfx/vk_android)\n"
+        "    g_as = plat_mem_reserve(g_reserve);\n"
+        "    if (!g_as) die(\"reserve guest AS (%#llx bytes, errno %d)\", (unsigned long long)g_reserve, errno);"
+    )
+    new_reserve = (
+        "    g_as = NULL;\n"
+        "#if defined(__ANDROID__)\n"
+        "    // Expand Android guest alias VA to console scale when DM_ALIAS_SIZE is unset: 128 GiB for Switch 2 / >4 GiB pool\n"
+        "    // (Stellar Blade reserves 62 GiB at main+0x87cb254 before nnMain), 64 GiB for Switch 1 VirtualAddressMemory games,\n"
+        "    // with automatic fallback if contiguous VA is tighter. PROT_NONE | MAP_NORESERVE costs 0 physical RAM.\n"
+        "    if (!(as && *as)) {\n"
+        "#ifdef DM_GAME_PROGRAM_ID\n"
+        "        uint64_t prog_id = (uint64_t)DM_GAME_PROGRAM_ID;\n"
+        "#else\n"
+        "        uint64_t prog_id = 0;\n"
+        "#endif\n"
+        "        int sw2 = (prog_id >> 56) == 0x04 || (uint64_t)DM_GAME_APP_POOL > 0x100000000ULL;\n"
+        "        size_t top = sw2 ? (size_t)0x2000000000ULL : (DM_GAME_SYS_RESOURCE ? (size_t)0x1000000000ULL : alias);\n"
+        "        const size_t cands[] = { top, (size_t)0x1100000000ULL, (size_t)0x400000000ULL, alias };\n"
+        "        for (unsigned ci = 0; ci < sizeof cands / sizeof *cands && !g_as; ci++) {\n"
+        "            if (cands[ci] > top || cands[ci] < alias) continue;\n"
+        "            size_t tr = RESERVE - DM_GAME_MEM_ALIAS + cands[ci];\n"
+        "            if ((g_as = plat_mem_reserve(tr)) != NULL) { alias = cands[ci]; g_reserve = tr; }\n"
+        "        }\n"
+        "    }\n"
+        "#endif\n"
+        "    if (!g_as) {\n"
+        "        g_reserve = RESERVE - DM_GAME_MEM_ALIAS + alias;\n"
+        "        g_as = plat_mem_reserve(g_reserve);\n"
+        "    }\n"
+        "    if (!g_as) die(\"reserve guest AS (%#llx bytes, errno %d)\", (unsigned long long)g_reserve, errno);"
+    )
+    if "0x2000000000ULL" not in txt and old_reserve in txt:
+        txt = txt.replace(old_reserve, new_reserve, 1)
+
+    svc26_anchor = "    case 0x26: {  // Break(reason, ptr, size): SDK fatal abort"
+    svc07_block = (
+        "    case 0x07: {  // ExitProcess(): clean guest process termination\n"
+        "        LOG(\"svcExitProcess: the guest ended the process\");\n"
+        "        dm_host_shutdown(\"svcExitProcess\");\n"
+        "        for (;;) pause();\n"
+        "    }\n"
+    )
+    if "case 0x07:" not in txt and svc26_anchor in txt:
+        txt = txt.replace(svc26_anchor, svc07_block + svc26_anchor, 1)
+
+    if txt != orig:
+        hle_svc.write_text(txt, encoding="utf-8")
+        print("[foxstream] Patched dm/host/hle_svc.c: 128 GiB Switch 2 Android alias VA expansion + svcExitProcess (SVC 0x07)")
+
+
+def patch_auto_resolution() -> None:
+    """Auto-configure live Resolution scaling options for newly harvested profiles lacking manual TSV rows,
+    and smartly auto-select 1080p Docked (>12 GiB RAM) vs 720p Handheld (<=12 GiB RAM)."""
+    if GRADLE_FILE.is_file():
+        bg = GRADLE_FILE.read_text(encoding="utf-8")
+        old_res = "def resolutionOf = { String game -> !renderOf(game).isEmpty() ? renderOf(game) : !windowTableOf(game).isEmpty() ? windowTableOf(game) : !tsvRows(game, 'window_fn').isEmpty() || !tsvRows(game, 'res_levels').isEmpty() ? 'window' + (windowChoicesOf(game).isEmpty() ? '' : ';' + windowChoicesOf(game)) : graphicsScaleOf(game) }"
+        new_res = (
+            "def autoScaleOf = { String game -> game.startsWith('0400') ? 'scale:2560x1440=0/console,1920x1080=1/console,1280x720=0/handheld,960x540=2/handheld' : 'scale:1920x1080=1/console,1280x720=0/handheld,960x540=2/handheld' }\n"
+            "def resolutionOf = { String game -> !renderOf(game).isEmpty() ? renderOf(game) : !windowTableOf(game).isEmpty() ? windowTableOf(game) : !tsvRows(game, 'window_fn').isEmpty() || !tsvRows(game, 'res_levels').isEmpty() ? 'window' + (windowChoicesOf(game).isEmpty() ? '' : ';' + windowChoicesOf(game)) : (!graphicsScaleOf(game).isEmpty() ? graphicsScaleOf(game) : autoScaleOf(game)) }"
+        )
+        if "def autoScaleOf =" not in bg and old_res in bg:
+            bg = bg.replace(old_res, new_res, 1)
+            GRADLE_FILE.write_text(bg, encoding="utf-8")
+            print("[foxstream] Patched android/app/build.gradle: auto-configured live Resolution scaling for all profiles")
+
+    prefs_file = JAVA_DIR / "Prefs.java"
+    if prefs_file.is_file():
+        pr = prefs_file.read_text(encoding="utf-8")
+        old_dw = "return p != null && java.util.Arrays.asList(WINDOWS).contains(p.window) ? p.window : WINDOW_DEFAULT;"
+        new_dw = 'return p != null && java.util.Arrays.asList(WINDOWS).contains(p.window) ? p.window : (lowRam(c) ? "1280x720" : WINDOW_DEFAULT);'
+        if 'lowRam(c) ? "1280x720"' not in pr and old_dw in pr:
+            pr = pr.replace(old_dw, new_dw, 1)
+            prefs_file.write_text(pr, encoding="utf-8")
+            print("[foxstream] Patched Prefs.java: smart RAM-aware default Resolution (1080p >12 GiB RAM, 720p <=12 GiB RAM)")
+
+
+def patch_honest_framegen_ui() -> None:
+    """Prevent fake-running Frame Generation when Lossless.dll is missing, report honest missing-DLL status
+    everywhere, and add a prominent 'Pick Lossless.dll' button in both Global Settings and Per-Game Settings."""
+    if GRADLE_FILE.is_file():
+        bg = GRADLE_FILE.read_text(encoding="utf-8")
+        anchor = '        buildConfigField \'boolean\', \'NX_LSFG\', "$nxLsfg"'
+        addition = (
+            anchor + "\n"
+            "        def fgMvGames = nxGames.findAll { g -> tsvRows(g, 'fg_mv').any { r -> r.size() > 1 && r[1].trim() == 'on' } }.join(' ')\n"
+            "        buildConfigField 'String', 'NX_FG_MV_GAMES', \"\\\"$fgMvGames\\\"\""
+        )
+        if "NX_FG_MV_GAMES" not in bg and anchor in bg:
+            bg = bg.replace(anchor, addition, 1)
+            GRADLE_FILE.write_text(bg, encoding="utf-8")
+            print("[foxstream] Patched android/app/build.gradle: added BuildConfig.NX_FG_MV_GAMES")
+
+    ma_file = JAVA_DIR / "MainActivity.java"
+    if ma_file.is_file():
+        ma = ma_file.read_text(encoding="utf-8")
+        ma_orig = ma
+        old_pick = (
+            "        if (request == PICK_DLL) {\n"
+            "            String err = Lsfg.install(this, data.getData());\n"
+            "            Toast.makeText(this, err == null ? Tx.s(R.string.home_lossless_dll_installed) : Tx.s(R.string.home_lossless_dll_not_installed, err), Toast.LENGTH_LONG).show();\n"
+            "            return;\n"
+            "        }"
+        )
+        new_pick = (
+            "        if (request == PICK_DLL) {\n"
+            "            String err = Lsfg.install(this, data.getData());\n"
+            "            Toast.makeText(this, err == null ? Tx.s(R.string.home_lossless_dll_installed) : Tx.s(R.string.home_lossless_dll_not_installed, err), Toast.LENGTH_LONG).show();\n"
+            "            if (err == null && afterPickDll != null) { Runnable r = afterPickDll; afterPickDll = null; r.run(); }\n"
+            "            refreshSettings();\n"
+            "            return;\n"
+            "        }"
+        )
+        if "afterPickDll" not in ma and old_pick in ma:
+            ma = ma.replace(old_pick, new_pick, 1)
+
+        fg_anchor = "    private void frameGen() {"
+        fg_helper = (
+            "    private Runnable afterPickDll;\n"
+            "    void pickLosslessDll(Runnable after) {\n"
+            "        this.afterPickDll = after;\n"
+            "        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(\"*/*\");\n"
+            "        startActivityForResult(i, PICK_DLL);\n"
+            "    }\n\n"
+            "    private void frameGen() {"
+        )
+        if "void pickLosslessDll(" not in ma and fg_anchor in ma:
+            ma = ma.replace(fg_anchor, fg_helper, 1)
+
+        old_row_val = "lsfgRow.value(Lsfg.on(this) ? Lsfg.label(this, null) + (!Lsfg.nativeFg(this, null) && Lsfg.find(this) == null ? Tx.s(R.string.home_lossless_dll_missing) : \"\") : Tx.s(R.string.game_off));"
+        new_row_val = "lsfgRow.value(Lsfg.on(this) ? (Lsfg.missingRequiredDll(this, null, Lsfg.choice(this, null)) ? \"Chưa có Lossless.dll (Tắt)\" : Lsfg.label(this, null) + (!Lsfg.nativeFg(this, null) && Lsfg.find(this) == null ? Tx.s(R.string.home_lossless_dll_missing) : \"\")) : Tx.s(R.string.game_off));"
+        if "Lsfg.missingRequiredDll(this, null" not in ma and old_row_val in ma:
+            ma = ma.replace(old_row_val, new_row_val, 1)
+
+        if ma != ma_orig:
+            ma_file.write_text(ma, encoding="utf-8")
+            print("[foxstream] Patched MainActivity.java: added pickLosslessDll callback & honest lsfgRow status")
+
+    lsfg_file = JAVA_DIR / "Lsfg.java"
+    if lsfg_file.is_file():
+        ls = lsfg_file.read_text(encoding="utf-8")
+        ls_orig = ls
+        if "missingRequiredDll(" not in ls:
+            old_native = "    static boolean nativeFg(Context c, String titleId) { return engine(c, titleId) == FgChoice.NATIVE; }"
+            new_native = (
+                "    static boolean nativeFg(Context c, String titleId) { return engine(c, titleId) == FgChoice.NATIVE; }\n"
+                "    static boolean hasNativeFg(String titleId) { return titleId == null || (\" \" + BuildConfig.NX_FG_MV_GAMES + \" \").contains(\" \" + titleId + \" \"); }\n"
+                "    static boolean missingRequiredDll(Context c, String titleId, int ch) {\n"
+                "        if (!BuildConfig.NX_LSFG) return false;\n"
+                "        boolean needsDll = (ch == FgChoice.LSFG) || (ch == FgChoice.NATIVE && titleId != null && !hasNativeFg(titleId));\n"
+                "        return needsDll && find(c) == null;\n"
+                "    }\n"
+                "    static boolean effectiveOn(Context c, String titleId) { return on(c, titleId) && !missingRequiredDll(c, titleId, choice(c, titleId)); }"
+            )
+            ls = ls.replace(old_native, new_native, 1)
+
+            old_lbl = (
+                "    static String label(Context c, String titleId) {\n"
+                "        if (!on(c, titleId)) return Tx.s(R.string.game_off);\n"
+                "        if (nativeFg(c, titleId)) return Tx.s(R.string.game_fg_native);"
+            )
+            new_lbl = (
+                "    static String label(Context c, String titleId) {\n"
+                "        if (!on(c, titleId)) return Tx.s(R.string.game_off);\n"
+                "        if (missingRequiredDll(c, titleId, choice(c, titleId))) return \"Chưa có Lossless.dll (Tắt)\";\n"
+                "        if (nativeFg(c, titleId)) return Tx.s(R.string.game_fg_native);"
+            )
+            ls = ls.replace(old_lbl, new_lbl, 1)
+
+            ls = ls.replace(
+                'env.add("DM_LSFG=" + (on(c, titleId) ? 1 : 0));',
+                'env.add("DM_LSFG=" + (effectiveOn(c, titleId) ? 1 : 0));',
+                1,
+            )
+            ls = ls.replace(
+                "Native.frameGenSet(on(c, titleId), multiplier(c, titleId), target(c, titleId), flow(c, titleId));",
+                "Native.frameGenSet(effectiveOn(c, titleId), multiplier(c, titleId), target(c, titleId), flow(c, titleId));",
+                1,
+            )
+
+            old_rows_top = (
+                "        if (BuildConfig.NX_LSFG)\n"
+                "            box.addView(choice(c, new int[]{FgChoice.OFF, FgChoice.NATIVE, FgChoice.LSFG}, choice(c, titleId),\n"
+                "                               new String[]{Tx.s(R.string.game_off), Tx.s(R.string.game_fg_native), Tx.s(R.string.game_fg_lsfg)}, v -> { pick(c, titleId, v); vis.run(); apply.run(); }));"
+            )
+            new_rows_top = (
+                "        if (BuildConfig.NX_LSFG) {\n"
+                "            TextView dllBanner = new TextView(c);\n"
+                "            dllBanner.setTextSize(13);\n"
+                "            dllBanner.setPadding(0, 8, 0, 8);\n"
+                "            box.addView(dllBanner);\n"
+                "            final android.widget.Button pickBtn = (c instanceof MainActivity) ? new android.widget.Button(c) : null;\n"
+                "            final RadioGroup[] modeGrp = new RadioGroup[1];\n"
+                "            final Runnable[] syncDllUi = new Runnable[1];\n"
+                "            syncDllUi[0] = () -> {\n"
+                "                File curDll = find(c);\n"
+                "                if (curDll == null) {\n"
+                "                    dllBanner.setText(\"⚠️ Chưa có Lossless.dll — Đang TẮT (không chạy ảo). Bấm nút bên dưới để chọn file Lossless.dll.\");\n"
+                "                    dllBanner.setTextColor(0xFFFF6B6B);\n"
+                "                } else {\n"
+                "                    dllBanner.setText(\"✅ Đã nạp Lossless.dll (\" + note + \")\");\n"
+                "                    dllBanner.setTextColor(0xFF4CAF50);\n"
+                "                }\n"
+                "                if (pickBtn != null) {\n"
+                "                    pickBtn.setAllCaps(false);\n"
+                "                    pickBtn.setTextSize(14);\n"
+                "                    pickBtn.setTypeface(Ui.face(600));\n"
+                "                    int padH = Ui.dp(c, 16), padV = Ui.dp(c, 10);\n"
+                "                    pickBtn.setPadding(padH, padV, padH, padV);\n"
+                "                    pickBtn.setText(curDll == null ? \"📂 Pick Lossless.dll (Chọn file)\" : \"📂 Đổi file Lossless.dll\");\n"
+                "                    pickBtn.setBackground(Ui.round(Ui.col(c, curDll == null ? R.color.bn_banana : R.color.bn_tint), Ui.dp(c, 14), 0, 0));\n"
+                "                    pickBtn.setTextColor(Ui.col(c, curDll == null ? R.color.bn_on_banana : R.color.bn_text));\n"
+                "                }\n"
+                "            };\n"
+                "            if (pickBtn != null) {\n"
+                "                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);\n"
+                "                lp.bottomMargin = Ui.dp(c, 8);\n"
+                "                pickBtn.setLayoutParams(lp);\n"
+                "                pickBtn.setOnClickListener(v -> ((MainActivity) c).pickLosslessDll(() -> { syncDllUi[0].run(); vis.run(); apply.run(); }));\n"
+                "                box.addView(pickBtn);\n"
+                "            }\n"
+                "            syncDllUi[0].run();\n"
+                "            int initCh = missingRequiredDll(c, titleId, choice(c, titleId)) ? FgChoice.OFF : choice(c, titleId);\n"
+                "            final boolean[] reverting = {false};\n"
+                "            modeGrp[0] = choice(c, new int[]{FgChoice.OFF, FgChoice.NATIVE, FgChoice.LSFG}, initCh,\n"
+                "                               new String[]{Tx.s(R.string.game_off), Tx.s(R.string.game_fg_native), Tx.s(R.string.game_fg_lsfg)}, v -> {\n"
+                "                if (reverting[0]) return;\n"
+                "                if (v != FgChoice.OFF && missingRequiredDll(c, titleId, v)) {\n"
+                "                    reverting[0] = true;\n"
+                "                    pick(c, titleId, FgChoice.OFF);\n"
+                "                    if (modeGrp[0] != null) modeGrp[0].check(1000);\n"
+                "                    reverting[0] = false;\n"
+                "                    String msg = (v == FgChoice.LSFG)\n"
+                "                        ? \"⚠️ Chưa có Lossless.dll! Hãy bấm nút 'Pick Lossless.dll' để chọn file trước.\"\n"
+                "                        : \"⚠️ Game này chưa hỗ trợ Native FG gốc và chưa có Lossless.dll dự phòng!\";\n"
+                "                    android.widget.Toast.makeText(c, msg, android.widget.Toast.LENGTH_LONG).show();\n"
+                "                } else {\n"
+                "                    pick(c, titleId, v);\n"
+                "                }\n"
+                "                syncDllUi[0].run();\n"
+                "                vis.run();\n"
+                "                apply.run();\n"
+                "            });\n"
+                "            box.addView(modeGrp[0]);\n"
+                "        }"
+            )
+            ls = ls.replace(old_rows_top, new_rows_top, 1)
+
+        if ls != ls_orig:
+            lsfg_file.write_text(ls, encoding="utf-8")
+            print("[foxstream] Patched Lsfg.java: blocked fake-running FG without Lossless.dll & added Pick Lossless.dll button")
+
+    sp_file = JAVA_DIR / "SidePanel.java"
+    if sp_file.is_file():
+        sp = sp_file.read_text(encoding="utf-8")
+        old_sp = "if (lsfgNow != null) { String st = Native.frameGenStatus(); int sp = st.indexOf(' '); lsfgNow.setText(Tx.s(R.string.game_now_status, sp > 0 ? st.substring(sp + 1) : st)); }"
+        new_sp = (
+            "if (lsfgNow != null) {\n"
+            "            if (Lsfg.missingRequiredDll(act, game(), Lsfg.choice(act, game()))) {\n"
+            "                lsfgNow.setText(\"⚠️ Chưa có Lossless.dll — Đang TẮT (hãy ra Cài đặt game bấm Pick Lossless.dll)\");\n"
+            "            } else {\n"
+            "                String st = Native.frameGenStatus(); int sp = st.indexOf(' '); lsfgNow.setText(Tx.s(R.string.game_now_status, sp > 0 ? st.substring(sp + 1) : st));\n"
+            "            }\n"
+            "        }"
+        )
+        if "Lsfg.missingRequiredDll(" not in sp and old_sp in sp:
+            sp = sp.replace(old_sp, new_sp, 1)
+            sp_file.write_text(sp, encoding="utf-8")
+            print("[foxstream] Patched SidePanel.java: honest in-game missing-DLL status")
+
+    ga_file = JAVA_DIR / "GameActivity.java"
+    if ga_file.is_file():
+        ga = ga_file.read_text(encoding="utf-8")
+        old_ga = 'Native.note("frame generation: " + (Lsfg.on(this, titleId()) ? "on, " + (Lsfg.nativeFg(this, titleId()) ? "Native FG" : "LSFG") : "off")'
+        new_ga = 'Native.note("frame generation: " + (Lsfg.effectiveOn(this, titleId()) ? "on, " + (Lsfg.nativeFg(this, titleId()) ? "Native FG" : "LSFG") : "off")'
+        if "Lsfg.effectiveOn(" not in ga and old_ga in ga:
+            ga = ga.replace(old_ga, new_ga, 1)
+            ga_file.write_text(ga, encoding="utf-8")
+            print("[foxstream] Patched GameActivity.java: honest frame generation startup log")
+
+
+def patch_shader_chain_sources() -> None:
+    """Apply translator & reflector upgrades (DMSH_C0_SSBO_DS for ELDEN RING domain shaders + SURED.S32 for
+    Stellar Blade) during --sync-chain right before rebuilding dmsh_xlate DLLs and refreshing C headers."""
+    abi_h = REPO / "dm/gfx/nvn/dmsh_abi.h"
+    ref_py = REPO / "dm/gfx/tools/dmsh_reflect.py"
+    abi_test = REPO / "dm/tools/tests/test_dmsh_abi.py"
+    if abi_h.is_file() and ref_py.is_file():
+        abi_txt = abi_h.read_text(encoding="utf-8")
+        ref_txt = ref_py.read_text(encoding="utf-8")
+        if "DMSH_C0_SSBO_DS" not in abi_txt and "#define DMSH_C0_SSBO_CS 0x310" in abi_txt:
+            abi_txt = abi_txt.replace(
+                "#define DMSH_C0_SSBO_CS 0x310",
+                "#define DMSH_C0_SSBO_DS 0x310\n#define DMSH_C0_SSBO_CS 0x310",
+                1,
+            )
+            abi_h.write_text(abi_txt, encoding="utf-8")
+            print("[foxstream] Patched dm/gfx/nvn/dmsh_abi.h: added DMSH_C0_SSBO_DS (0x310)")
+        if "'ds': abi.C0_SSBO_DS" not in ref_txt and "SSBO = {'vs': abi.C0_SSBO_VS," in ref_txt:
+            ref_txt = ref_txt.replace(
+                "SSBO = {'vs': abi.C0_SSBO_VS, 'cs': abi.C0_SSBO_CS,",
+                "SSBO = {'vs': abi.C0_SSBO_VS, 'ds': abi.C0_SSBO_DS, 'cs': abi.C0_SSBO_CS,",
+                1,
+            )
+            ref_txt = ref_txt.replace(
+                "DRV_FILL = {0: [(b, b + abi.C0_ROW * abi.C0_SSBO_SLOTS) for k, b in sorted(SSBO.items(), key=lambda kv: kv[1]) if k not in ('ts', 'ms')],",
+                "DRV_FILL = {0: sorted({(b, b + abi.C0_ROW * abi.C0_SSBO_SLOTS) for k, b in SSBO.items() if k not in ('ts', 'ms')}),",
+                1,
+            )
+            ref_py.write_text(ref_txt, encoding="utf-8")
+            print("[foxstream] Patched dm/gfx/tools/dmsh_reflect.py: added domain shader SSBO reflection")
+            if abi_test.is_file():
+                at_txt = abi_test.read_text(encoding="utf-8")
+                old_assert = "self.assertEqual(ns['SSBO'], {'vs': abi.C0_SSBO_VS, 'cs': abi.C0_SSBO_CS, 'gs': abi.C0_SSBO_GS, 'ps': abi.C0_SSBO_PS, 'ts': abi.C0_SSBO_TS, 'ms': abi.C0_SSBO_MS})"
+                new_assert = "self.assertEqual(ns['SSBO'], {'vs': abi.C0_SSBO_VS, 'ds': abi.C0_SSBO_DS, 'cs': abi.C0_SSBO_CS, 'gs': abi.C0_SSBO_GS, 'ps': abi.C0_SSBO_PS, 'ts': abi.C0_SSBO_TS, 'ms': abi.C0_SSBO_MS})"
+                if old_assert in at_txt:
+                    abi_test.write_text(at_txt.replace(old_assert, new_assert, 1), encoding="utf-8")
+
+    amp_cs = REPO / "dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereMem.cs"
+    if amp_cs.is_file():
+        cs_txt = amp_cs.read_text(encoding="utf-8")
+        old_sured = (
+            "            int size = x.Bits(73, 76);   // 0 U32, 2 U64 (SuatomSize)\n\n"
+            "            int handleReg = x.Opcode == 0x3a0 ? 0xff : 0;   // 64..72: the register form's handle\n\n"
+            "            if ((x.Bits(64, 96) & ~(0xf << 23) & ~(0x7 << 9) & ~handleReg) != 0x0010e000 || x.Bits(59, 61) != 0 || (size != 0 && size != (int)SuatomSize.U64))"
+        )
+        new_sured = (
+            "            SuatomSize size = (SuatomSize)x.Bits(73, 76);\n\n"
+            "            int handleReg = x.Opcode == 0x3a0 ? 0xff : 0;   // 64..72: the register form's handle\n\n"
+            "            if ((x.Bits(64, 96) & ~(0xf << 23) & ~(0x7 << 9) & ~handleReg) != 0x0010e000 || x.Bits(59, 61) != 0 ||\n"
+            "                size is not (SuatomSize.U32 or SuatomSize.S32 or SuatomSize.U64))"
+        )
+        if "SuatomSize.S32" not in cs_txt and old_sured in cs_txt:
+            cs_txt = cs_txt.replace(old_sured, new_sured, 1)
+            cs_txt = cs_txt.replace("if (size == (int)SuatomSize.U64)", "if (size == SuatomSize.U64)", 1)
+            cs_txt = cs_txt.replace(
+                "EmitSured(context, (SuDim)x.Bits(61, 64), 0, (RedOp)x.Bits(87, 91), SuatomSize.U32, handle, x.Ra, x.Rb, x.Rc, false, isBindless: bindless, cbufSlot: cbufSlot);",
+                "EmitSured(context, (SuDim)x.Bits(61, 64), 0, (RedOp)x.Bits(87, 91), size, handle, x.Ra, x.Rb, x.Rc, false, isBindless: bindless, cbufSlot: cbufSlot);",
+                1,
+            )
+            amp_cs.write_text(cs_txt, encoding="utf-8")
+            print("[foxstream] Patched InstEmitAmpereMem.cs: enabled SURED.S32 signed image atomics for Stellar Blade")
+
+
 def rebrand_foxstream(theme_name: str = "keep_repo_theme") -> None:
     if GRADLE_FILE.is_file():
         bg = GRADLE_FILE.read_text(encoding="utf-8")
@@ -476,7 +1055,6 @@ def rebrand_foxstream(theme_name: str = "keep_repo_theme") -> None:
             UPDATER_FILE.write_text(up, encoding="utf-8")
             print(f"[foxstream] Pointed Updater.java -> {FOXSTREAM_REPO}")
 
-    # Pin tuandoan2812/Adreno-Tools-Drivers at the very top of DriverFetch.java's in-app downloader
     if DRIVER_FETCH_FILE.is_file():
         df = DRIVER_FETCH_FILE.read_text(encoding="utf-8")
         if ADRENO_DRIVER_REPO not in df and "static final String[][] REPOS = {" in df:
@@ -486,6 +1064,10 @@ def rebrand_foxstream(theme_name: str = "keep_repo_theme") -> None:
             DRIVER_FETCH_FILE.write_text(df, encoding="utf-8")
             print(f"[foxstream] Added {ADRENO_DRIVER_REPO} as #1 GPU Driver download source in DriverFetch.java")
 
+    patch_elden_ring_host_and_split()
+    patch_android_alias_and_svc_exit()
+    patch_auto_resolution()
+    patch_honest_framegen_ui()
     apply_fox_theme_and_icon(theme_name)
 
 
@@ -618,7 +1200,6 @@ def normalize_mirror_patch(raw_patch: str, remote_name: str) -> str:
     if remote_name == "peanuts":
         raw_patch = raw_patch.replace("a/peanuts-docs/", "a/docs/").replace("b/peanuts-docs/", "b/docs/")
 
-    # Split diff by file sections and drop sections targeting mirror-only folders or prose docs that frequently diverge
     chunks = re.split(r"(?m)^(?=diff --git )", raw_patch)
     kept_chunks = [chunks[0]]
     for ch in chunks[1:]:
@@ -629,7 +1210,6 @@ def normalize_mirror_patch(raw_patch: str, remote_name: str) -> str:
         if dst.startswith(("peanuts/", ".github/", ".forgejo/")):
             continue
         if dst == "android/README.md" or (dst.startswith("docs/") and dst.endswith(".md")):
-            # Prose markdown docs diverge across forks and aren't needed for runtime/TSV functionality
             continue
         kept_chunks.append(ch)
     if len(kept_chunks) <= 1:
@@ -646,7 +1226,6 @@ def harvest_advanced_commits() -> None:
     skipped = []
 
     for remote_name, sha, label in candidates:
-        # Resolve commit SHA if remote was fetched
         r_rev = subprocess.run(
             ["git", "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}"],
             cwd=REPO, capture_output=True, text=True,
@@ -656,7 +1235,6 @@ def harvest_advanced_commits() -> None:
             continue
         full_sha = r_rev.stdout.strip()
 
-        # Skip if already an ancestor of HEAD
         r_anc = subprocess.run(
             ["git", "merge-base", "--is-ancestor", full_sha, "HEAD"],
             cwd=REPO, capture_output=True, text=True,
@@ -683,7 +1261,6 @@ def harvest_advanced_commits() -> None:
             patch_file = Path(tf.name)
 
         try:
-            # Check if reverse applies (meaning already merged under a different SHA in TDnative!)
             r_rev_chk = subprocess.run(
                 ["git", "apply", "--reverse", "--check", str(patch_file)],
                 cwd=REPO, capture_output=True, text=True,
@@ -700,7 +1277,6 @@ def harvest_advanced_commits() -> None:
                 skipped.append((f"{remote_name}:{sha[:8]}", "diverged/conflict (auto-skipped safely)"))
                 continue
 
-            # Snapshot touched paths so we can revert cleanly if unit tests object
             touched = re.findall(r"(?m)^diff --git a/(\S+) b/(\S+)", patch_txt)
             touched_paths = sorted({p for pair in touched for p in pair})
             file_backups: dict[str, bytes | None] = {}
@@ -1402,6 +1978,9 @@ def parse_lock() -> tuple[list[str], dict[str, str]]:
 
 
 def sync_shader_chain() -> None:
+    if shutil.which("dotnet"):
+        patch_shader_chain_sources()
+
     want_sha = subprocess.check_output(
         [sys.executable, "dm/gfx/tools/dmsh_chain.py", "--xlate-source-sha"],
         cwd=REPO, text=True,
@@ -1567,7 +2146,6 @@ def print_games(scope: str, extra_csv: str) -> None:
         picked = [DEFAULT_FIRST_GAME]
         personal = [g for g in read_personal_games() if is_valid_buildable_profile(g)]
         if not personal:
-            # Fallback to Switch 2 fast list if my_games.txt has not been uploaded yet
             personal = [g for g in all_games if g.startswith("0400")] + discover_switch2_bringup_games(set(all_games))
         for g in personal + extra:
             if g not in picked:
@@ -1582,7 +2160,7 @@ def print_games(scope: str, extra_csv: str) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--rebrand", action="store_true", help="Apply FoxStream branding, Fox UI mascot/palette & driver repo")
+    ap.add_argument("--rebrand", action="store_true", help="Apply FoxStream branding, v4 runtime/UI enhancements & Fox theme")
     ap.add_argument(
         "--theme",
         default="keep_repo_theme",
