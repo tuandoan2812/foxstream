@@ -1740,6 +1740,18 @@ def ensure_peanuts_build_wiring() -> None:
             app_cmake.write_text(cm, encoding="utf-8")
             print("[foxstream] Removed duplicate dm/import add_subdirectory from android/app/src/main/cpp/CMakeLists.txt")
 
+    imp_cmake = PEANUTS_DIR / "import/CMakeLists.txt"
+    if imp_cmake.is_file():
+        icm = imp_cmake.read_text(encoding="utf-8")
+        if "target_link_libraries(nximport PRIVATE log z)" in icm:
+            icm = icm.replace(
+                "target_link_libraries(nximport PRIVATE log z)",
+                "target_link_libraries(nximport PRIVATE log z m)",
+                1,
+            )
+            imp_cmake.write_text(icm, encoding="utf-8")
+            print("[foxstream] Added libm ('m') to nximport link libraries in dm/peanuts/import/CMakeLists.txt")
+
     if GRADLE_FILE.is_file() and (PEANUTS_DIR / "import/CMakeLists.txt").is_file():
         bg = GRADLE_FILE.read_text(encoding="utf-8")
         old_tgt = "targets 'nxhost', 'nxlaunch', 'nxadreno', 'hook_impl', 'main_hook', 'nxpack_decoder'"
@@ -1750,8 +1762,22 @@ def ensure_peanuts_build_wiring() -> None:
             print("[foxstream] Added 'nximport' native target to android/app/build.gradle")
 
 
+def ensure_catalog_ready() -> None:
+    """Ensure no game profile breaks android/host/catalog.py (e.g. vk_prewarm.tsv without shader_map.tsv)."""
+    if not GAMES_DIR.is_dir():
+        return
+    for gdir in sorted(GAMES_DIR.iterdir()):
+        if not (gdir.is_dir() and GAME_ID_RE.fullmatch(gdir.name) and (gdir / "game.tsv").is_file()):
+            continue
+        vkp = gdir / "vk_prewarm.tsv"
+        if vkp.is_file() and not (gdir / "shader_map.tsv").is_file():
+            vkp.unlink()
+            print(f"[foxstream] Removed incompatible vk_prewarm.tsv without shader_map.tsv in dm/games/{gdir.name}")
+
+
 def rebrand_foxstream(theme_name: str = "keep_repo_theme") -> None:
     ensure_peanuts_build_wiring()
+    ensure_catalog_ready()
     if GRADLE_FILE.is_file():
         bg = GRADLE_FILE.read_text(encoding="utf-8")
         bg_orig = bg
@@ -2424,6 +2450,10 @@ def validate_and_heal_profile(
             if any(k == "window_table" for k, _ in parse_tsv_rows(tsv)):
                 strip_tsv_key(tsv, "window_table")
 
+    if (gdir / "vk_prewarm.tsv").is_file() and not (gdir / "shader_map.tsv").is_file():
+        (gdir / "vk_prewarm.tsv").unlink()
+        print(f"[foxstream] Removed orphan vk_prewarm.tsv without shader_map.tsv in {gid}")
+
     with tempfile.TemporaryDirectory(prefix=f"fox-val-{gid}-") as tmp:
         tmp_h = Path(tmp) / "game_profile.h"
         tmp_seed = Path(tmp) / "vk_prewarm_seed.h"
@@ -2508,24 +2538,49 @@ def child_program_ids_in_ref(ref: str, gid: str, src_root: str = "dm/games") -> 
     return children
 
 
+_TD_GAMES_CACHE: dict[str, dict[str, set[str]]] = {}
+
+
+def td_games_index(td_ref: str) -> dict[str, set[str]]:
+    """List every file under dm/games/<gid>/ in td_ref with a single git ls-tree call."""
+    if td_ref in _TD_GAMES_CACHE:
+        return _TD_GAMES_CACHE[td_ref]
+    idx: dict[str, set[str]] = {}
+    r = subprocess.run(
+        ["git", "ls-tree", "-r", "--name-only", td_ref, "--", "dm/games"],
+        cwd=REPO, capture_output=True, text=True,
+    )
+    if r.returncode == 0:
+        for line in r.stdout.splitlines():
+            parts = line.split("/")
+            if len(parts) == 4 and parts[0] == "dm" and parts[1] == "games" and GAME_ID_RE.fullmatch(parts[2]):
+                idx.setdefault(parts[2], set()).add(parts[3])
+    _TD_GAMES_CACHE[td_ref] = idx
+    return idx
+
+
+def td_has_authoritative_profile(td_ref: str, gid: str) -> bool:
+    """Return True if TDnative already ships an Android profile (official or experimental) with tables or readiness."""
+    files = td_games_index(td_ref).get(gid)
+    if not files or "game.tsv" not in files:
+        return False
+    return bool(files & {"readiness.tsv", "shader_map.tsv", "pso_manifest.tsv.gz", "pso_manifest.tsv"})
+
+
 def reconcile_tdnative_profiles(td_ref: str) -> None:
     if not git_ref_exists(td_ref):
         print(f"[foxstream] TDnative ref {td_ref!r} not found; skipping reconcile")
         return
-    reconciled = 0
-    for gid in git_list_game_ids(td_ref):
-        has_tbl = (
-            git_path_exists(td_ref, f"dm/games/{gid}/shader_map.tsv")
-            or git_path_exists(td_ref, f"dm/games/{gid}/pso_manifest.tsv.gz")
-            or git_path_exists(td_ref, f"dm/games/{gid}/pso_manifest.tsv")
-        )
-        if git_path_exists(td_ref, f"dm/games/{gid}/readiness.tsv") and has_tbl:
-            gdir = GAMES_DIR / gid
-            if gdir.exists():
-                shutil.rmtree(gdir)
-            subprocess.run(["git", "checkout", td_ref, "--", f"dm/games/{gid}"], cwd=REPO, check=True)
-            reconciled += 1
-    print(f"[foxstream] Verified {reconciled} official Android game profiles from {td_ref}")
+    idx = td_games_index(td_ref)
+    to_restore = [gid for gid in sorted(idx) if td_has_authoritative_profile(td_ref, gid)]
+    for gid in to_restore:
+        gdir = GAMES_DIR / gid
+        if gdir.exists():
+            shutil.rmtree(gdir)
+    for i in range(0, len(to_restore), 80):
+        chunk = [f"dm/games/{gid}" for gid in to_restore[i:i + 80]]
+        subprocess.run(["git", "checkout", td_ref, "--", *chunk], cwd=REPO, check=True)
+    print(f"[foxstream] Verified {len(to_restore)} authoritative Android game profiles from {td_ref}")
 
 
 def rollback_harvested_group(touched_ids: list[str], backups: dict[str, Path]) -> None:
@@ -2571,10 +2626,10 @@ def harvest_profiles(
             continue
 
         if has_td:
-            if git_path_exists(td_ref, f"dm/games/{gid}/readiness.tsv"):
+            if td_has_authoritative_profile(td_ref, gid):
                 continue
         else:
-            if (GAMES_DIR / gid / "readiness.tsv").is_file() and (GAMES_DIR / gid / "shader_map.tsv").is_file():
+            if (GAMES_DIR / gid / "readiness.tsv").is_file() and has_shader_table(GAMES_DIR / gid):
                 continue
 
         child_ids = [
@@ -2814,23 +2869,78 @@ def sync_shader_chain() -> None:
     run([sys.executable, "dm/gfx/tools/vk_android_build.py", "--header"])
 
 
+def collect_gradle_catalog_games() -> list[str]:
+    """Mirror android/app/build.gradle's full game list (nxGames + all experimental profiles with tables & builds)."""
+    listed = read_props_games()
+    programs: set[str] = set()
+    profiles: list[str] = []
+    for gdir in sorted(GAMES_DIR.iterdir()):
+        if not (gdir.is_dir() and GAME_ID_RE.fullmatch(gdir.name) and (gdir / "game.tsv").is_file()):
+            continue
+        profiles.append(gdir.name)
+        for k, vals in parse_tsv_rows(gdir / "game.tsv"):
+            if k == "programs":
+                for tok in " ".join(vals).split():
+                    if "=" in tok:
+                        programs.add(tok.split("=", 1)[1].strip())
+    result = list(listed)
+    seen = set(result)
+    for gid in profiles:
+        if gid in seen or gid in programs:
+            continue
+        gdir = GAMES_DIR / gid
+        if not has_valid_android_profile(gdir):
+            continue
+        rd = gdir / "readiness.tsv"
+        status = "experimental"
+        if rd.is_file():
+            for ln in rd.read_text(encoding="utf-8").splitlines():
+                cols = ln.split("\t")
+                if len(cols) >= 2 and cols[0] == "status":
+                    status = cols[1].strip()
+                    break
+        if status == "experimental":
+            result.append(gid)
+            seen.add(gid)
+    return result
+
+
 def run_self_tests_with_quarantine(
     harvest_ledger: dict[str, tuple[list[str], dict[str, Path]]],
 ) -> None:
+    ensure_catalog_ready()
     existing_suites = [s for s in SELF_TEST_SUITES if (REPO / s).is_file()]
-    if not existing_suites:
+    catalog_py = REPO / "android/host/catalog.py"
+    if not existing_suites and not catalog_py.is_file():
         return
 
     for attempt in range(1, 20):
-        r = subprocess.run(
-            [sys.executable, "-m", "unittest", *existing_suites],
-            cwd=REPO, capture_output=True, text=True,
-        )
-        if r.returncode == 0:
-            print(f"[foxstream] Self-test passed 100% ({len(existing_suites)} suites, attempt {attempt})")
-            return
+        output = ""
+        ok = True
+        if existing_suites:
+            r = subprocess.run(
+                [sys.executable, "-m", "unittest", *existing_suites],
+                cwd=REPO, capture_output=True, text=True,
+            )
+            if r.returncode != 0:
+                ok = False
+                output = r.stdout + "\n" + r.stderr
 
-        output = r.stdout + "\n" + r.stderr
+        if ok and catalog_py.is_file():
+            cat_games = collect_gradle_catalog_games()
+            if cat_games:
+                with tempfile.TemporaryDirectory(prefix="fox-cat-test-") as cat_tmp:
+                    rc = subprocess.run(
+                        [sys.executable, str(catalog_py), ",".join(cat_games), cat_tmp],
+                        cwd=REPO, capture_output=True, text=True,
+                    )
+                    if rc.returncode != 0:
+                        ok = False
+                        output = rc.stdout + "\n" + rc.stderr
+
+        if ok:
+            print(f"[foxstream] Self-test + catalog.py passed 100% ({len(existing_suites)} suites, attempt {attempt})")
+            return
         mentioned = [gid for gid in dict.fromkeys(GAME_ID_FIND_RE.findall(output)) if gid in harvest_ledger]
         if mentioned:
             for gid in mentioned:
