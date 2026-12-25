@@ -4563,9 +4563,10 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {
     enum { BATCH = 64 }; VkWriteDescriptorSet w[BATCH]; VkDescriptorImageInfo ii[BATCH]; VkBufferView bv[BATCH]; int nw = 0;
     for (int k = 0; k < g_ntd; k++) {
         int id = g_tdirty[k]; g_tdflag[id] = 0;
-        if (vka_tex_id_is_buffer(id)) {
-            const treg_ent *te = treg_lookup(id);
-            if (g_ntbuf_slots && id > 0 && id < (int)g_ntbuf_slots && te->t.serial && !treg_dead(id, te)) {
+        const treg_ent *te = treg_lookup(id);
+        int is_buf = te->t.serial && (te->has_v && te->v.set_target ? te->v.target : te->t.d.target) == NVN_TEXTURE_TARGET_BUFFER;
+        if (is_buf) {
+            if (g_ntbuf_slots && id > 0 && id < (int)g_ntbuf_slots && !treg_dead(id, te)) {
                 int fmt_id = te->has_v && te->v.set_format ? te->v.format : te->t.d.format;
                 uint64_t ser = te->t.serial;
                 vka_fmt tf; int want = 1;

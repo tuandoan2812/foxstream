@@ -217,6 +217,7 @@ static int device_ok(void) {
     return 1;
 }
 
+static void teardown(void);
 static int load(void) {
     int want_zero = atomic_load(&g_zero) > 0;
     if (Z.enabled != want_zero) {
