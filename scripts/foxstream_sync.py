@@ -623,7 +623,16 @@ int nvn_tex_storage_class(const nvn_texdesc *d, int nvn2) {
     if ss_file.is_file():
         ss = ss_file.read_text(encoding="utf-8")
         ss_orig = ss
-        if "def cgsb_shader(" not in ss:
+        # Clean up any legacy duplicate dcx_bnd4_shaders dead blocks left over from pre-TDnative syncs
+        dead_dcx_block = (
+            "    if head[:4] == DCX:\n"
+            "        if rel.lower().endswith(('.shaderbnd.dcx', '.shaderbdlebnd.dcx')):\n"
+            "            with open(path, 'rb') as f: dcx_bnd4_shaders(f.read(), '/' + rel, found)\n"
+            "        return rel, uniq_keys(found), var_pairs(found), trees\n"
+        )
+        if "def dcx_bnd4_shaders(" not in ss and dead_dcx_block in ss:
+            ss = ss.replace(dead_dcx_block, "")
+        if "def cgsb_shader(" not in ss and "def cgsb_shaders(" not in ss:
             ss = ss.replace(
                 "BHD5, DCX, BND3 = b'BHD5', b'DCX\\0', b'BND3'",
                 "BHD5, DCX, BND3, BND4, CGSB = b'BHD5', b'DCX\\0', b'BND3', b'BND4', b'CGSB'",
@@ -1762,6 +1771,108 @@ def ensure_peanuts_build_wiring() -> None:
             print("[foxstream] Added 'nximport' native target to android/app/build.gradle")
 
 
+def ensure_adaptive_shader_autoscan() -> None:
+    """Enable FoxStream Adaptive Shader Auto-Scan via DM_GAMES_FIRST=1 overlay (WITHOUT modifying
+    vk_android_build.py, preserving 100% official DMSH_VK_CHAIN hash compatibility with TDnative).
+    When Try Anyway (Android) or DMSH_VK_PREFER_SPLIT=1 (PC) runs on another game version
+    (base 1.0.0, future 1.4.0+) or an nxnative profile, vk_android_build.py automatically uses
+    the fresh split/shader_map.tsv scanned from the player's own ROM."""
+    ps = REPO / "android/app/src/ondevice/java/dev/nxnative/android/PackService.java"
+    if ps.is_file():
+        pt = ps.read_text(encoding="utf-8")
+        pt_orig = pt
+        pt = pt.replace(
+            "selected = selection(j);",
+            "selected = j.tryAnyway() ? null : selection(j);",
+            1,
+        )
+        pt = pt.replace(
+            'PackEngine.setenv("DM_SPLIT_SELECTED", s.equals("split") && selection(j) != null ? "1" : "0");',
+            'PackEngine.setenv("DM_SPLIT_SELECTED", s.equals("split") && !j.tryAnyway() && selection(j) != null ? "1" : "0");',
+            1,
+        )
+        pt = pt.replace(
+            'PackEngine.setenv("DM_SPLIT_TARGETED", "1");',
+            'PackEngine.setenv("DM_SPLIT_TARGETED", j.tryAnyway() ? "0" : "1");',
+            1,
+        )
+        if "DM_GAMES_FIRST" not in pt and 'PackEngine.setenv("DMSH_VK_REQUIRE_ALL", j.tryAnyway() ? "0" : "1");' in pt:
+            adaptive_java = (
+                'PackEngine.setenv("DMSH_VK_REQUIRE_ALL", j.tryAnyway() ? "0" : "1");\n'
+                '        if (j.tryAnyway() && s.equals("shaders")) {\n'
+                '            File adRoot = new File(od, "adaptive-games");\n'
+                '            File adGame = new File(adRoot, j.titleId());\n'
+                '            adGame.mkdirs();\n'
+                '            File srcTsv = new File(PackNative.repo(), "dm/games/" + j.titleId() + "/game.tsv");\n'
+                '            if (srcTsv.isFile()) {\n'
+                '                try { Files.copy(srcTsv.toPath(), new File(adGame, "game.tsv").toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING); } catch (IOException ignored) {}\n'
+                '            }\n'
+                '            PackEngine.setenv("DM_GAMES_DIR", adRoot.getPath());\n'
+                '            PackEngine.setenv("DM_GAMES_FIRST", "1");\n'
+                '        } else {\n'
+                '            PackEngine.setenv("DM_GAMES_DIR", "");\n'
+                '            PackEngine.setenv("DM_GAMES_FIRST", "");\n'
+                '        }'
+            )
+            pt = pt.replace(
+                'PackEngine.setenv("DMSH_VK_REQUIRE_ALL", j.tryAnyway() ? "0" : "1");',
+                adaptive_java,
+                1,
+            )
+        if pt != pt_orig:
+            ps.write_text(pt, encoding="utf-8")
+            print("[foxstream] Enabled FoxStream Adaptive Auto-Scan (DM_GAMES_FIRST overlay) in PackService.java")
+
+    pa = REPO / "scripts/pack_android.py"
+    if pa.is_file():
+        pat = pa.read_text(encoding="utf-8")
+        pat_orig = pat
+        old_split_chk = (
+            "    if (g.dir / 'shader_map.tsv').is_file():\n"
+            "        want, have = map_keys(g.dir / 'shader_map.tsv'), map_keys(tmp / 'shader_map.tsv')\n"
+            "        missing = sorted(want - have)\n"
+            "        ver = getattr(a, 'pack_ver', None)   # the dump's version: the shaders only another listed version has may be lacking (may_lack)\n"
+            "        if hard := [k for k in missing if k not in may_lack(g, ver)]:\n"
+            "            raise Error(lacking_shaders(g, rd, hard, len(want), getattr(a, 'dlc_count', None), tmp))"
+        )
+        new_split_chk = (
+            "    prefer_split = os.environ.get('DMSH_VK_PREFER_SPLIT') == '1'\n"
+            "    if (g.dir / 'shader_map.tsv').is_file() and not prefer_split:\n"
+            "        want, have = map_keys(g.dir / 'shader_map.tsv'), map_keys(tmp / 'shader_map.tsv')\n"
+            "        missing = sorted(want - have)\n"
+            "        ver = getattr(a, 'pack_ver', None)   # the dump's version: the shaders only another listed version has may be lacking (may_lack)\n"
+            "        if hard := [k for k in missing if k not in may_lack(g, ver)]:\n"
+            "            raise Error(lacking_shaders(g, rd, hard, len(want), getattr(a, 'dlc_count', None), tmp))"
+        )
+        if "DMSH_VK_PREFER_SPLIT" not in pat and old_split_chk in pat:
+            pat = pat.replace(old_split_chk, new_split_chk, 1)
+            pat = pat.replace(
+                "    absent = sorted(want - have) if (g.dir / 'shader_map.tsv').is_file() else []",
+                "    absent = sorted(want - have) if ((g.dir / 'shader_map.tsv').is_file() and not prefer_split) else []",
+                1,
+            )
+            old_sel = "        keys = selected_keys(g.dir)   # a profile with a selected set (shader_seen.tsv): only its shaders, as the phone builds them (PackService, ShaderLibs.selection)"
+            new_sel = (
+                "        prefer_split = os.environ.get('DMSH_VK_PREFER_SPLIT') == '1'\n"
+                "        if prefer_split:\n"
+                "            ad_root = swork / 'adaptive-games'\n"
+                "            ad_game = ad_root / g.id\n"
+                "            ad_game.mkdir(parents=True, exist_ok=True)\n"
+                "            shutil.copyfile(g.dir / 'game.tsv', ad_game / 'game.tsv')\n"
+                "            env['DM_GAMES_DIR'] = str(ad_root)\n"
+                "            env['DM_GAMES_FIRST'] = '1'\n"
+                "            env['DMSH_VK_REQUIRE_ALL'] = '0'\n"
+                "            keys = None\n"
+                "        else:\n"
+                "            keys = selected_keys(g.dir)   # a profile with a selected set (shader_seen.tsv): only its shaders, as the phone builds them (PackService, ShaderLibs.selection)"
+            )
+            if old_sel in pat:
+                pat = pat.replace(old_sel, new_sel, 1)
+            if pat != pat_orig:
+                pa.write_text(pat, encoding="utf-8")
+                print("[foxstream] Enabled FoxStream Adaptive Auto-Scan (DM_GAMES_FIRST overlay) in scripts/pack_android.py")
+
+
 def ensure_catalog_ready() -> None:
     """Ensure no game profile breaks android/host/catalog.py (e.g. vk_prewarm.tsv without shader_map.tsv)."""
     if not GAMES_DIR.is_dir():
@@ -1777,6 +1888,7 @@ def ensure_catalog_ready() -> None:
 
 def rebrand_foxstream(theme_name: str = "keep_repo_theme") -> None:
     ensure_peanuts_build_wiring()
+    ensure_adaptive_shader_autoscan()
     ensure_catalog_ready()
     if GRADLE_FILE.is_file():
         bg = GRADLE_FILE.read_text(encoding="utf-8")
