@@ -1,0 +1,2657 @@
+diff --git a/android/app/src/jvmtest/java/dev/nxnative/android/FgChoiceJvmTest.java b/android/app/src/jvmtest/java/dev/nxnative/android/FgChoiceJvmTest.java
+index c3ca74587..b5c03576c 100644
+--- a/android/app/src/jvmtest/java/dev/nxnative/android/FgChoiceJvmTest.java
++++ b/android/app/src/jvmtest/java/dev/nxnative/android/FgChoiceJvmTest.java
+@@ -54,8 +54,10 @@ public final class FgChoiceJvmTest {
+         f.m.put("fg_mode", 2); check(FgChoice.engine(f, g) == L, "fg_mode 2: LSFG");
+         f.m.put("fg_mode", 1); f.m.put("lsfg_engine", L); check(FgChoice.engine(f, g) == L, "lsfg_engine before fg_mode");
+         f.m.put("lsfg_engine@" + g, N); check(FgChoice.engine(f, g) == N && FgChoice.engine(f, o) == L, "a game's own engine");
+-        // a value this build does not know (another build's engine) reads as LSFG
+-        Mem u = new Mem(); u.m.put("lsfg", true); u.m.put("lsfg_engine", 2);
++        // ZeroFG engine round-trip; a value this build does not know reads as LSFG
++        Mem z = new Mem(); z.apply(FgChoice.pick(g, FgChoice.ZEROFG));
++        check(FgChoice.choice(z, g) == FgChoice.ZEROFG && FgChoice.overlayWord("1 ZeroFG + ZeroPacer", FgChoice.ZEROFG).equals("ZeroFG"), "ZeroFG choice");
++        Mem u = new Mem(); u.m.put("lsfg", true); u.m.put("lsfg_engine", 99);
+         check(FgChoice.choice(u, g) == L, "an unknown engine: LSFG");
+ 
+         // the overlay's word: the host's status, else the pick
+diff --git a/android/app/src/main/cpp/nxlaunch.c b/android/app/src/main/cpp/nxlaunch.c
+index 2dd0cccf8..c06ed4eec 100644
+--- a/android/app/src/main/cpp/nxlaunch.c
++++ b/android/app/src/main/cpp/nxlaunch.c
+@@ -70,10 +70,19 @@ void nxhost_audio_volume(float gain);
+ #pragma weak nxhost_display_revote
+ #pragma weak nxhost_overlay_set
+ #pragma weak nxhost_overlay_state
++#pragma weak nxhost_pn_ovl_block
++void nxhost_pn_ovl_block(int slot, void *px, int w, int h, int stride);
++#pragma weak nxhost_pn_ft_read
++int nxhost_pn_ft_read(float *out_ms, int n);
++#pragma weak nxhost_pn_graph_rect
++void nxhost_pn_graph_rect(int x, int y, int w, int h);
++#pragma weak nxhost_pn_overlay_corner
++void nxhost_pn_overlay_corner(int corner);
+ #pragma weak nxhost_framegen_set
+ #pragma weak nxhost_framegen_quality
+ #pragma weak nxhost_framegen_status
+ #pragma weak nxhost_framegen_engine
++#pragma weak nxhost_framegen_zero
+ #pragma weak nxhost_picture_place
+ #pragma weak nxhost_fps_cap_set
+ #pragma weak nxhost_fps_cap_status
+@@ -559,11 +568,25 @@ JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_displayRevote(JNIEnv *en
+ // empties the slot; false = the present does not draw it (or a host without it): the launcher's views show it. The state: 1 drawn, 0 not yet, -1 not drawn by the present
+ JNIEXPORT jboolean JNICALL Java_dev_nxnative_android_Native_overlaySet(JNIEnv *env, jclass cls, jint slot, jobject px, jint w, jint h, jint stride) {
+     (void)cls; if (!nxhost_overlay_set) return JNI_FALSE;
+-    const void *p = px ? (*env)->GetDirectBufferAddress(env, px) : NULL;
++    void *p = px ? (*env)->GetDirectBufferAddress(env, px) : NULL;
+     if (p && (w <= 0 || h <= 0 || stride < w * 4 || (jlong)stride * h > (*env)->GetDirectBufferCapacity(env, px))) p = NULL;
++    if (nxhost_pn_ovl_block) nxhost_pn_ovl_block(slot, p, p ? w : 0, p ? h : 0, stride);
+     return nxhost_overlay_set(slot, p, p ? w : 0, p ? h : 0, stride) ? JNI_TRUE : JNI_FALSE;
+ }
+ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_overlayState(JNIEnv *env, jclass cls) { (void)env; (void)cls; return nxhost_overlay_state ? nxhost_overlay_state() : -1; }
++JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_frameTimes(JNIEnv *env, jclass cls, jfloatArray out) {
++    (void)cls; if (!nxhost_pn_ft_read || !out) return 0;
++    jsize n = (*env)->GetArrayLength(env, out); if (n > 512) n = 512;
++    float buf[512]; int m = nxhost_pn_ft_read(buf, (int)n);
++    if (m > 0) (*env)->SetFloatArrayRegion(env, out, 0, m, buf);
++    return (jint)m;
++}
++JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_graphRect(JNIEnv *env, jclass cls, jint x, jint y, jint w, jint h) {
++    (void)env; (void)cls; if (nxhost_pn_graph_rect) nxhost_pn_graph_rect(x, y, w, h);
++}
++JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_overlayCorner(JNIEnv *env, jclass cls, jint corner) {
++    (void)env; (void)cls; if (nxhost_pn_overlay_corner) nxhost_pn_overlay_corner(corner);
++}
+ 
+ // Frame generation (nxhost_framegen_set / _status): the in-game settings, and the state with its reason as "<state> <reason>" (state 0 off, 1 generating, 2 on and not
+ // generating, -1 unavailable; "-2 ..." when this host has no frame generation)
+@@ -576,6 +599,9 @@ JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_frameGenQuality(JNIEnv *
+ JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_frameGenEngine(JNIEnv *env, jclass cls, jboolean nativeFg) {
+     (void)env; (void)cls; if (nxhost_framegen_engine) nxhost_framegen_engine(nativeFg);
+ }
++JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_frameGenZero(JNIEnv *env, jclass cls, jboolean zeroFg) {
++    (void)env; (void)cls; if (nxhost_framegen_zero) nxhost_framegen_zero(zeroFg);
++}
+ JNIEXPORT jstring JNICALL Java_dev_nxnative_android_Native_frameGenStatus(JNIEnv *env, jclass cls) {
+     (void)cls; char buf[300], out[320];
+     if (!nxhost_framegen_status) return (*env)->NewStringUTF(env, "-2 not in this host");
+@@ -727,10 +753,23 @@ JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_hold60Set(JNIEnv *env, j
+ // A cheat on or off by its key, live from the in-game panel's Cheats section (Native.cheatSet): 1 now in that state, 0 no plain cheat, -1 no such key, -2 not in this host
+ #pragma weak nxhost_cheat_set
+ int nxhost_cheat_set(const char *key, int on);   // hle_cheats.c dm_cheat_set
++#pragma weak nxhost_cheat_status
++size_t nxhost_cheat_status(char *out, size_t cap);   // peanuts_cheats.inc
++#pragma weak nxhost_cheats_reload
++int nxhost_cheats_reload(void);   // peanuts_cheats.inc
+ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_cheatSet(JNIEnv *env, jclass cls, jstring key, jboolean on) {
+     (void)cls; if (!nxhost_cheat_set) return -2;
+     char *k = jstr(env, key); int r = k ? nxhost_cheat_set(k, on ? 1 : 0) : -1; free(k); return r;
+ }
++JNIEXPORT jstring JNICALL Java_dev_nxnative_android_Native_cheatStatus(JNIEnv *env, jclass cls) {
++    (void)cls; if (!nxhost_cheat_status) return (*env)->NewStringUTF(env, "");
++    char *buf = calloc(1, 32768); if (!buf) return (*env)->NewStringUTF(env, "");
++    nxhost_cheat_status(buf, 32768);
++    jstring s = (*env)->NewStringUTF(env, buf); free(buf); return s;
++}
++JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_cheatsReload(JNIEnv *env, jclass cls) {
++    (void)env; (void)cls; return nxhost_cheats_reload ? nxhost_cheats_reload() : -2;
++}
+ // A change of active display updates VI before the game receives mode and resolution events.
+ #pragma weak nxhost_display_changed
+ void nxhost_display_changed(int width, int height, int mode);
+diff --git a/android/app/src/main/java/dev/nxnative/android/FgChoice.java b/android/app/src/main/java/dev/nxnative/android/FgChoice.java
+index d7385569b..c8ad86fd7 100644
+--- a/android/app/src/main/java/dev/nxnative/android/FgChoice.java
++++ b/android/app/src/main/java/dev/nxnative/android/FgChoice.java
+@@ -18,7 +18,7 @@ import java.util.List;
+ final class FgChoice {
+     private FgChoice() {}
+ 
+-    static final int OFF = -1, LSFG = 0, NATIVE = 1;   // the engines: nxhost_framegen_engine's true is Native FG
++    static final int OFF = -1, LSFG = 0, NATIVE = 1, ZEROFG = 2;   // the engines: LSFG (Lossless.dll / Hexagon NPU), Native FG (motion-vector), ZeroFG (Vulkan 1.3, no DLL)
+     static final String KEY = "lsfg_engine";
+ 
+     /** One write to the settings file: put a boolean or an int */
+@@ -28,10 +28,11 @@ final class FgChoice {
+         @Override public String toString() { return key + "=" + value; }
+     }
+ 
+-    /** The engine (LSFG or NATIVE) of a game (titleId null: the main screen's default): its own, else the default, else an earlier build's fg_mode, else LSFG */
++    /** The engine (LSFG, NATIVE, or ZEROFG) of a game (titleId null: the main screen's default): its own, else the default, else an earlier build's fg_mode, else LSFG */
+     static int engine(OwnSetting.Store s, String titleId) {
+         int old = s.has(KEY) || !s.has("fg_mode") ? LSFG : s.num("fg_mode", 0) == 1 ? NATIVE : LSFG;
+-        return OwnSetting.num(s, KEY, titleId, old) == NATIVE ? NATIVE : LSFG;
++        int v = OwnSetting.num(s, KEY, titleId, old);
++        return v == NATIVE ? NATIVE : v == ZEROFG ? ZEROFG : LSFG;
+     }
+     static boolean on(OwnSetting.Store s, String titleId) { return OwnSetting.bool(s, "lsfg", titleId, false); }
+     /** OFF, or the engine */
+@@ -41,17 +42,18 @@ final class FgChoice {
+     static List<Op> pick(String titleId, int choice) {
+         List<Op> ops = new ArrayList<>();
+         ops.add(new Op(OwnSetting.key("lsfg", titleId), choice != OFF));
+-        if (choice != OFF) ops.add(new Op(OwnSetting.key(KEY, titleId), choice == NATIVE ? NATIVE : LSFG));
++        if (choice != OFF) ops.add(new Op(OwnSetting.key(KEY, titleId), choice == NATIVE ? NATIVE : choice == ZEROFG ? ZEROFG : LSFG));
+         return ops;
+     }
+ 
+-    /** The overlay's word for the engine that runs, from the host's status ("<state> <reason>", Native.frameGenStatus) and the pick: Native FG picked on a game the
+-     *  host runs LSFG for ("Native FG is not available for this game: ...") reads LSFG */
++    /** The overlay's word for the engine that runs, from the host's status ("<state> <reason>", Native.frameGenStatus) and the pick */
+     static String overlayWord(String status, int engine) {
+         String st = status == null ? "" : status;
++        if (st.contains("ZeroFG")) return "ZeroFG";
++        if (st.contains("NPU")) return "LSFG NPU";
+         if (st.contains("Native FG is not available")) return "LSFG";
+         if (st.contains("(Native FG)")) return "Native FG";
+-        return engine == NATIVE ? "Native FG" : "LSFG";
++        return engine == NATIVE ? "Native FG" : engine == ZEROFG ? "ZeroFG" : "LSFG";
+     }
+ 
+     /** Native FG is running now: the host's status says it generates ("1 generating (Native FG)"), or it is on and not generating ("2 ...": a still picture, a map) with
+diff --git a/android/app/src/main/java/dev/nxnative/android/GameActivity.java b/android/app/src/main/java/dev/nxnative/android/GameActivity.java
+index 89eaccb5d..7c03bb769 100644
+--- a/android/app/src/main/java/dev/nxnative/android/GameActivity.java
++++ b/android/app/src/main/java/dev/nxnative/android/GameActivity.java
+@@ -521,7 +521,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
+         if (stopped || paused) { ui.postDelayed(this::fpsTick, 2000); return; }   // nothing to show: no readings (thermal, battery, the host's counters) while suspended
+         boolean on = overlayOn();
+         CharSequence t = on ? stats.tick() : null, g = on && Prefs.overlayItem(this, "tag", titleId()) ? tag.getText() : null;
+-        boolean host = tagBlock.host(g) & fpsBlock.host(t);   // both every time: a block that is off empties its corner
++        boolean showGraph = on && !Overlay.simple(this, titleId()) && Prefs.overlayItem(this, "graph", titleId());
++        boolean host = tagBlock.host(g) & fpsBlock.host(t, showGraph);   // both every time: a block that is off empties its corner
+         fps.setVisibility(!host && t != null ? View.VISIBLE : View.GONE);
+         tag.setVisibility(!host && g != null ? View.VISIBLE : View.GONE);
+         if (!host && t != null) {
+@@ -1418,7 +1419,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
+             if (testSave != null) Native.note("[nxlaunch] test app: run save " + testSave);
+             if (programNote != null) Native.note(programNote);
+             if (getIntent().getStringExtra("note") != null) notice(getIntent().getStringExtra("note"));   // why the program before could not run (ProgramSwitch): the host's note
+-            Native.note("frame generation: " + (Lsfg.effectiveOn(this, titleId()) ? "on, " + (Lsfg.nativeFg(this, titleId()) ? "Native FG" : "LSFG") : "off") + (Lsfg.own(this, titleId()) ? " (this game's own setting)" : " (Settings' default)") + "; " + Lsfg.note);
++            Native.note("frame generation: " + (Lsfg.effectiveOn(this, titleId()) ? "on, " + (Lsfg.nativeFg(this, titleId()) ? "Native FG" : Lsfg.zeroFg(this, titleId()) ? "ZeroFG" : "LSFG") : "off") + (Lsfg.own(this, titleId()) ? " (this game's own setting)" : " (Settings' default)") + "; " + Lsfg.note);
+             if (Prefs.ramSaverLevel(this, id) == 2) Native.note("RAM saver: Strong (DM_VK_RAM_SAVER=2); frame generation " + (Lsfg.on(this, titleId()) ? "on" : "off"));
+             Native.note(gpuNote + " (picked in the launcher; a DM_VK_DRIVER line in env.txt wins, the host's [vk] driver line says which ran)");
+             Native.note(Recommend.logLine(Prefs.recStates(this, id)));   // each recommended setting with its value and source (yours / recommended / default); env.txt lines come later and win
+diff --git a/android/app/src/main/java/dev/nxnative/android/Lsfg.java b/android/app/src/main/java/dev/nxnative/android/Lsfg.java
+index e6647eb00..0c76aaf2e 100644
+--- a/android/app/src/main/java/dev/nxnative/android/Lsfg.java
++++ b/android/app/src/main/java/dev/nxnative/android/Lsfg.java
+@@ -59,16 +59,20 @@ final class Lsfg {
+     private static SharedPreferences prefs(Context c) { return Prefs.of(c); }
+     // The settings: the main screen's defaults (Settings › Frame generation: "lsfg", "lsfg_mult", ...), then each game's own value of each (Game settings › Frame
+     // generation, the in-game panel: "<key>@<title ID>"). A game without its own value takes the default; titleId null reads and writes the defaults
+-    static final String[] KEYS = {"lsfg", "lsfg_mult", "lsfg_target", "lsfg_flow", "lsfg_quality", FgChoice.KEY};
++    static final String[] KEYS = {"lsfg", "lsfg_mult", "lsfg_target", "lsfg_flow", "lsfg_quality", "lsfg_npu", "lsfg_bacteria", "zeropacer", FgChoice.KEY};
+     private static String key(String k, String titleId) { return OwnSetting.key(k, titleId); }
+     private static boolean bool(Context c, String k, String titleId, boolean d) { return OwnSetting.bool(Prefs.store(prefs(c)), k, titleId, d); }
+     private static int num(Context c, String k, String titleId, int d) { return OwnSetting.num(Prefs.store(prefs(c)), k, titleId, d); }
+     static boolean on(Context c) { return on(c, null); }
+     static boolean on(Context c, String titleId) { return bool(c, "lsfg", titleId, false); }
+-    /** The engine (FgChoice.LSFG or NATIVE) and the choice (FgChoice.OFF or the engine) of a game; titleId null: the main screen's default */
++    /** The engine (FgChoice.LSFG, NATIVE, or ZEROFG) and the choice (FgChoice.OFF or the engine) of a game; titleId null: the main screen's default */
+     static int engine(Context c, String titleId) { return BuildConfig.NX_LSFG ? FgChoice.engine(Prefs.store(prefs(c)), titleId) : FgChoice.NATIVE; }
+     static int choice(Context c, String titleId) { int ch = FgChoice.choice(Prefs.store(prefs(c)), titleId); return ch == FgChoice.OFF ? ch : engine(c, titleId); }
+     static boolean nativeFg(Context c, String titleId) { return engine(c, titleId) == FgChoice.NATIVE; }
++    static boolean zeroFg(Context c, String titleId) { return BuildConfig.NX_LSFG && engine(c, titleId) == FgChoice.ZEROFG; }
++    static boolean zeroPacer(Context c, String titleId) { return bool(c, "zeropacer", titleId, true); }
++    static boolean npu(Context c, String titleId) { return bool(c, "lsfg_npu", titleId, false); }
++    static boolean bacteria(Context c, String titleId) { return bool(c, "lsfg_bacteria", titleId, false); }
+     static boolean hasNativeFg(String titleId) { return titleId == null || (" " + BuildConfig.NX_FG_MV_GAMES + " ").contains(" " + titleId + " "); }
+     static boolean missingRequiredDll(Context c, String titleId, int ch) {
+         if (!BuildConfig.NX_LSFG) return false;
+@@ -103,8 +107,10 @@ final class Lsfg {
+         if (!on(c, titleId)) return Tx.s(R.string.game_off);
+         if (missingRequiredDll(c, titleId, choice(c, titleId))) return "Chưa có Lossless.dll (Tắt)";
+         if (nativeFg(c, titleId)) return Tx.s(R.string.game_fg_native);
++        if (zeroFg(c, titleId)) return "ZeroFG " + multiplier(c, titleId) + "x" + (zeroPacer(c, titleId) ? " + Pacer" : "");
+         int t = target(c, titleId);
+-        return t > 0 ? Tx.s(R.string.game_lsfg_on_target, t) : Tx.s(R.string.home_on_multiplier, multiplier(c, titleId));
++        String base = t > 0 ? Tx.s(R.string.game_lsfg_on_target, t) : Tx.s(R.string.home_on_multiplier, multiplier(c, titleId));
++        return npu(c, titleId) ? base + " (NPU)" : base;
+     }
+ 
+     /** Where the DLL in use came from (for the main screen and the log) */
+@@ -165,11 +171,27 @@ final class Lsfg {
+     /** The host's switches for a run of the game (its own settings, else the main screen's; env.txt lines come after these and win) */
+     static void env(Context c, List<String> env, String titleId) {
+         File dll = BuildConfig.NX_LSFG ? find(c) : null;   // no DLL is looked for in a build without LSFG
++        boolean isZero = zeroFg(c, titleId);
++        env.add("DM_ZEROFG=" + (isZero ? 1 : 0));
++        env.add("DM_ZEROPACER=" + (zeroPacer(c, titleId) ? 1 : 0));
++        if (isZero) note = zeroPacer(c, titleId) ? "ZeroFG 1.3.0 + ZeroPacer (Vulkan 1.3, không cần DLL)" : "ZeroFG 1.3.0 (Vulkan 1.3, không cần DLL)";
+         if (dll != null) env.add("DM_LSFG_DLL=" + dll.getPath());
++        if (dll != null && !isZero && npu(c, titleId)) {
++            File dir = new File(c.getFilesDir(), "lsfg/hexagon");
++            File skel = new File(dir, "libthorflow_skel.so");
++            try (InputStream in = c.getAssets().open("lsfg/libthorflow_skel.so")) {
++                copy(in, skel);
++                env.add("DM_LSFG_DSP_DIR=" + dir.getAbsolutePath());
++                env.add("DM_LSFG_HEXAGON=1");
++                env.add("DM_LSFG_BACTERIA=" + (bacteria(c, titleId) ? 1 : 0));
++            } catch (IOException e) {
++                android.util.Log.w("LSFG", "Hexagon DSP skel unavailable in assets", e);
++            }
++        }
+         env.add("DM_LSFG=" + (effectiveOn(c, titleId) ? 1 : 0));
+         env.add("DM_FG_MENU=" + (nativeFg(c, titleId) ? "mv" : "lsfg"));
+-        env.add("DM_LSFG_MULT=" + multiplier(c, titleId));   // LSFG's settings also with Native FG (its fallback); the motion-vector engine keeps its own 2x at the fixed rate
+-        env.add("DM_LSFG_TARGET=" + target(c, titleId));
++        env.add("DM_LSFG_MULT=" + multiplier(c, titleId));   // LSFG's & ZeroFG's multiplier
++        env.add("DM_LSFG_TARGET=" + (isZero ? 0 : target(c, titleId)));
+         env.add("DM_LSFG_FLOW=" + flow(c, titleId));
+         env.add("DM_LSFG_QUALITY=" + (quality(c, titleId) ? 1 : 0));
+     }
+@@ -199,11 +221,15 @@ final class Lsfg {
+         box.addView(head);
+         // One choice: Off, Native FG or LSFG. The options only where they apply: LSFG's only with LSFG; the frames per game frame only with a fixed rate (with a target the
+         // multiplier follows the target); Native FG's help with Native FG; the status (the DLL's place) with Native FG and LSFG (Native FG falls back to LSFG on a game without it, where the build has LSFG)
+-        LinearLayout opts = new LinearLayout(c), fixed = new LinearLayout(c);
+-        opts.setOrientation(LinearLayout.VERTICAL); fixed.setOrientation(LinearLayout.VERTICAL);
++        LinearLayout opts = new LinearLayout(c), fixed = new LinearLayout(c), zeroOpts = new LinearLayout(c);
++        opts.setOrientation(LinearLayout.VERTICAL); fixed.setOrientation(LinearLayout.VERTICAL); zeroOpts.setOrientation(LinearLayout.VERTICAL);
+         TextView help = new TextView(c), st = new TextView(c);
+-        Runnable vis = () -> { int ch = choice(c, titleId); opts.setVisibility(ch == FgChoice.LSFG ? View.VISIBLE : View.GONE); fixed.setVisibility(target(c, titleId) == 0 ? View.VISIBLE : View.GONE);
+-                               help.setVisibility(ch == FgChoice.NATIVE ? View.VISIBLE : View.GONE); st.setVisibility(ch != FgChoice.OFF ? View.VISIBLE : View.GONE); };
++        Runnable vis = () -> { int ch = choice(c, titleId);
++                               opts.setVisibility(ch == FgChoice.LSFG ? View.VISIBLE : View.GONE);
++                               zeroOpts.setVisibility(ch == FgChoice.ZEROFG ? View.VISIBLE : View.GONE);
++                               fixed.setVisibility(target(c, titleId) == 0 ? View.VISIBLE : View.GONE);
++                               help.setVisibility(ch == FgChoice.NATIVE ? View.VISIBLE : View.GONE);
++                               st.setVisibility(ch != FgChoice.OFF ? View.VISIBLE : View.GONE); };
+         if (BuildConfig.NX_LSFG) {
+             TextView dllBanner = new TextView(c);
+             dllBanner.setTextSize(13);
+@@ -242,8 +268,8 @@ final class Lsfg {
+             syncDllUi[0].run();
+             int initCh = missingRequiredDll(c, titleId, choice(c, titleId)) ? FgChoice.OFF : choice(c, titleId);
+             final boolean[] reverting = {false};
+-            modeGrp[0] = choice(c, new int[]{FgChoice.OFF, FgChoice.NATIVE, FgChoice.LSFG}, initCh,
+-                               new String[]{Tx.s(R.string.game_off), Tx.s(R.string.game_fg_native), Tx.s(R.string.game_fg_lsfg)}, v -> {
++            modeGrp[0] = choice(c, new int[]{FgChoice.OFF, FgChoice.NATIVE, FgChoice.ZEROFG, FgChoice.LSFG}, initCh,
++                               new String[]{Tx.s(R.string.game_off), Tx.s(R.string.game_fg_native), "ZeroFG", Tx.s(R.string.game_fg_lsfg)}, v -> {
+                 if (reverting[0]) return;
+                 if (v != FgChoice.OFF && missingRequiredDll(c, titleId, v)) {
+                     reverting[0] = true;
+@@ -293,14 +319,30 @@ final class Lsfg {
+         TextView l4 = new TextView(c); l4.setText(Tx.s(R.string.game_lsfg_shaders)); opts.addView(l4);   // the shader set (lsfg_chain.c: performance or quality)
+         opts.addView(choice(c, new int[]{0, 1}, quality(c, titleId) ? 1 : 0, new String[]{Tx.s(R.string.game_performance), Tx.s(R.string.game_lsfg_quality)},
+                             v -> { prefs(c).edit().putBoolean(key("lsfg_quality", titleId), v == 1).commit(); apply.run(); }));
+-        if (BuildConfig.NX_LSFG) box.addView(opts);
++        TextView l5 = new TextView(c); l5.setText("Hexagon NPU (Snapdragon DSP 2x — giảm tải GPU)"); l5.setPadding(0, 8, 0, 0); opts.addView(l5);
++        opts.addView(choice(c, new int[]{0, 1}, npu(c, titleId) ? 1 : 0, new String[]{Tx.s(R.string.game_off), "Hexagon NPU"},
++                            v -> { prefs(c).edit().putBoolean(key("lsfg_npu", titleId), v == 1).commit(); apply.run(); }));
++        TextView l6 = new TextView(c); l6.setText("BacterIA HUD Protection (giữ HUD nét khi chạy Hexagon NPU)"); l6.setPadding(0, 6, 0, 0); opts.addView(l6);
++        opts.addView(choice(c, new int[]{0, 1}, bacteria(c, titleId) ? 1 : 0, new String[]{Tx.s(R.string.game_off), "BacterIA"},
++                            v -> { prefs(c).edit().putBoolean(key("lsfg_bacteria", titleId), v == 1).commit(); apply.run(); }));
++        TextView z0 = new TextView(c); z0.setText("ZeroFG 1.3.0 (Vulkan 1.3 mã nguồn mở — chạy ngay không cần Lossless.dll)"); z0.setPadding(0, 12, 0, 0); zeroOpts.addView(z0);
++        TextView z1 = new TextView(c); z1.setText(Tx.s(R.string.game_frames_per_game_frame)); zeroOpts.addView(z1);
++        zeroOpts.addView(choice(c, mv, multiplier(c, titleId), ml, v -> { prefs(c).edit().putInt(key("lsfg_mult", titleId), v).commit(); apply.run(); }));
++        TextView z2 = new TextView(c); z2.setText("ZeroPacer (căn thời gian hiển thị theo VSync giảm giật)"); z2.setPadding(0, 6, 0, 0); zeroOpts.addView(z2);
++        zeroOpts.addView(choice(c, new int[]{0, 1}, zeroPacer(c, titleId) ? 1 : 0, new String[]{Tx.s(R.string.game_off), "ZeroPacer"},
++                                v -> { prefs(c).edit().putBoolean(key("zeropacer", titleId), v == 1).commit(); apply.run(); }));
++        if (BuildConfig.NX_LSFG) { box.addView(opts); box.addView(zeroOpts); }
+         vis.run();
+         return st;
+     }
+ 
+     /** The running game's settings to the host (its own, else the main screen's) */
+-    static void push(Context c, String titleId) {   // also the choice, and LSFG's settings with Native FG too (the host decides on the game's profile whether it runs the engine or LSFG)
+-        Native.frameGenQuality(quality(c, titleId)); Native.frameGenEngine(nativeFg(c, titleId)); Native.frameGenSet(effectiveOn(c, titleId), multiplier(c, titleId), target(c, titleId), flow(c, titleId));
++    static void push(Context c, String titleId) {
++        boolean isZero = zeroFg(c, titleId);
++        Native.frameGenQuality(quality(c, titleId));
++        Native.frameGenZero(isZero);
++        Native.frameGenEngine(nativeFg(c, titleId));
++        Native.frameGenSet(effectiveOn(c, titleId), multiplier(c, titleId), isZero ? 0 : target(c, titleId), flow(c, titleId));
+     }
+     /** The overlay's word for the engine that runs (FgChoice.overlayWord: the host's status, else the pick) */
+     static String overlayWord(Context c, String titleId) { return FgChoice.overlayWord(Native.frameGenStatus(), engine(c, titleId)); }
+diff --git a/android/app/src/main/java/dev/nxnative/android/MainActivity.java b/android/app/src/main/java/dev/nxnative/android/MainActivity.java
+index d3816dabf..597eaddf8 100644
+--- a/android/app/src/main/java/dev/nxnative/android/MainActivity.java
++++ b/android/app/src/main/java/dev/nxnative/android/MainActivity.java
+@@ -1342,7 +1342,7 @@ public final class MainActivity extends Activity {
+         sharpRow.value(GameUpscaler.sharpName(GameUpscaler.sharp(this)));
+         sharpRow.view.setVisibility(GameUpscaler.mode(this) == GameUpscaler.MODE_FSR ? View.VISIBLE : View.GONE);
+         drsRow.value(Prefs.DRS_NAMES[Prefs.drs(this)]);
+-        lsfgRow.value(Lsfg.on(this) ? (Lsfg.missingRequiredDll(this, null, Lsfg.choice(this, null)) ? "Chưa có Lossless.dll (Tắt)" : Lsfg.label(this, null) + (!Lsfg.nativeFg(this, null) && Lsfg.find(this) == null ? Tx.s(R.string.home_lossless_dll_missing) : "")) : Tx.s(R.string.game_off));   // Native FG only without LSFG (Lsfg.engine)
++        lsfgRow.value(Lsfg.on(this) ? (Lsfg.missingRequiredDll(this, null, Lsfg.choice(this, null)) ? "Chưa có Lossless.dll (Tắt)" : Lsfg.label(this, null) + (!Lsfg.nativeFg(this, null) && !Lsfg.zeroFg(this, null) && Lsfg.find(this) == null ? Tx.s(R.string.home_lossless_dll_missing) : "")) : Tx.s(R.string.game_off));   // Native FG / ZeroFG need no DLL
+         lookRow.value(GameSettings.touchLookValue(this, null));
+         panelRow.value(Tx.arr(R.array.arr_panel_look)[Prefs.panelSize(this)] + " · " + Tx.arr(R.array.arr_panel_look)[Prefs.panelText(this)]);
+         refreshPlayerLabel();
+diff --git a/android/app/src/main/java/dev/nxnative/android/Native.java b/android/app/src/main/java/dev/nxnative/android/Native.java
+index 2662cd1c0..7be9262f4 100644
+--- a/android/app/src/main/java/dev/nxnative/android/Native.java
++++ b/android/app/src/main/java/dev/nxnative/android/Native.java
+@@ -140,6 +140,12 @@ final class Native {
+ 
+     /** 1 = the present has drawn the overlay (the launcher's views hide), 0 = not yet, -1 = the present does not draw it (DM_VK_OVERLAY=0, a failure, or not in this host) */
+     static native int overlayState();
++    /** Recent presented game-frame intervals in ms (oldest first, up to 512; peanuts_frametime.c). Returns count written. */
++    static native int frameTimes(float[] out);
++    /** Where the live per-frame frametime graph bars sit inside the slot-1 overlay bitmap (w or h 0 disables). */
++    static native void graphRect(int x, int y, int w, int h);
++    /** Corner of slot-1 overlay block: 0 TL, 1 TR (default), 2 BL, 3 BR, 4 Top-Center, 6 Bottom-Center. */
++    static native void overlayCorner(int corner);
+ 
+     /** Frame generation's settings for the next frames (nxhost_framegen_set): on, images per game frame 2..4, target rate (0 = fixed), flow scale % (0 = auto). */
+     static native void frameGenSet(boolean on, int multiplier, int targetRate, int flowPct);
+@@ -148,6 +154,8 @@ final class Native {
+ 
+     /** The frame generation engine while the game runs (nxhost_framegen_engine): true Native FG (the host's motion-vector engine), false LSFG; an env DM_FG_ENGINE wins */
+     static native void frameGenEngine(boolean nativeFg);
++    /** ZeroFG frame generation engine while the game runs (nxhost_framegen_zero): true ZeroFG (Vulkan 1.3, no DLL), false LSFG */
++    static native void frameGenZero(boolean zeroFg);
+ 
+     /** "<state> <reason>": state 0 off, 1 generating, 2 on and not generating, -1 unavailable, -2 not in this host. */
+     static native String frameGenStatus();
+@@ -206,6 +214,10 @@ final class Native {
+     /** A cheat on or off while the game runs, by its key (Cheats.Entry.key: the name, "Name #2" for a duplicate's second entry), for a game started with its Cheats switch on
+      *  (hle_cheats.c nxhost_cheat_set, which also rewrites the folder's &lt;build&gt;.enabled): 1 now in that state, 0 no plain cheat, -1 no such key, -2 not in this host */
+     static native int cheatSet(String key, boolean on);
++    /** Status of loaded cheats ("<key>\t<state>\t<flags>\t<reason>\n", peanuts_cheats.inc). */
++    static native String cheatStatus();
++    /** Reloads cheats from disk while keeping active toggle states by key (peanuts_cheats.inc). */
++    static native int cheatsReload();
+     /** Game resolution while the game runs, for a game with graphics_scale rows (Profile.resolutionLive): the graphics scale (0-2, -1 following the operation mode) and the operation mode
+      *  (0 handheld, 1 console, -1 the profile's own); the host posts the console's change notifications and the game queries them again (hle_oe.c nxhost_graphics_mode_set). False when this host has no such call */
+     static native boolean graphicsModeSet(int scale, int opmode);
+diff --git a/android/app/src/main/java/dev/nxnative/android/Overlay.java b/android/app/src/main/java/dev/nxnative/android/Overlay.java
+index 9b4d27132..f8c40c182 100644
+--- a/android/app/src/main/java/dev/nxnative/android/Overlay.java
++++ b/android/app/src/main/java/dev/nxnative/android/Overlay.java
+@@ -7,6 +7,8 @@ import android.content.IntentFilter;
+ import android.graphics.Bitmap;
+ import android.graphics.Canvas;
+ import android.graphics.Color;
++import android.graphics.Paint;
++import android.graphics.RectF;
+ import android.os.BatteryManager;
+ import android.os.PowerManager;
+ import android.os.SystemClock;
+@@ -62,6 +64,7 @@ final class Overlay {
+             {"battery", Tx.s(R.string.game_battery_temperature_and_level)},
+             {"tag", Tx.s(R.string.game_build_tag)},
+             {"memory", Tx.s(R.string.game_memory_the_game_s_and)},
++            {"graph", Tx.s(R.string.game_frametime_graph)},
+     };
+ 
+     /** The three choices of the "Building shaders" label (Prefs.layerLabel, LayerStatus.LABEL_*), in that order */
+@@ -232,8 +235,9 @@ final class Overlay {
+         ticks++;
+         if (simple(ctx, game)) return brief();
+         boolean fps = Prefs.overlayItem(ctx, "fps", game), dot = Prefs.overlayItem(ctx, "throttle", game), gpu = Prefs.overlayItem(ctx, "gpu", game),
+-                cpu = Prefs.overlayItem(ctx, "cpu", game), bat = Prefs.overlayItem(ctx, "battery", game), mem = Prefs.overlayItem(ctx, "memory", game);
+-        if (!fps && !dot && !gpu && !cpu && !bat && !mem) return null;
++                cpu = Prefs.overlayItem(ctx, "cpu", game), bat = Prefs.overlayItem(ctx, "battery", game), mem = Prefs.overlayItem(ctx, "memory", game),
++                graph = Prefs.overlayItem(ctx, "graph", game);
++        if (!fps && !dot && !gpu && !cpu && !bat && !mem && !graph) return null;
+         if (mem) askMemory();
+         if (dot || cpu) readCpu();
+         if (dot) { readThermal(); level = level(); note(); }
+@@ -271,6 +275,7 @@ final class Overlay {
+                 s.setSpan(new ForegroundColorSpan(DOT[2]), s.length() - 3, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+             }
+         }
++        if (s.length() == 0 && graph) s.append("Frametime");
+         return s;   // every line at the overlay's one size (GameActivity.OVERLAY_SP): at 8 sp a smaller second size would no longer read
+     }
+ 
+@@ -320,38 +325,67 @@ final class Overlay {
+         }
+ 
+         /** Hands text (null: nothing in this corner) to the present. True = the present draws the overlay, so the on-screen views hide */
+-        boolean host(CharSequence text) {
++        boolean host(CharSequence text) { return host(text, false); }
++
++        /** Hands text to the present; withGraph reserves a live Vulkan frametime sparkline strip below slot 1 (peanuts_graph.c). */
++        boolean host(CharSequence text, boolean withGraph) {
+             int st = Native.overlayState();
+             if (st < 0) { sent = false; return false; }
+-            String k = text == null ? null : key(text);
++            boolean g = slot == 1 && withGraph && text != null;
++            String k = text == null ? null : (g ? "G\u0001" : "N\u0001") + key(text);
+             if (!sent || !Objects.equals(k, key)) {
+                 key = k;
+-                sent = text == null ? Native.overlaySet(slot, null, 0, 0, 0) : draw(text);
++                if (text == null) {
++                    if (slot == 1) Native.graphRect(0, 0, 0, 0);
++                    sent = Native.overlaySet(slot, null, 0, 0, 0);
++                } else {
++                    sent = draw(text, g);
++                }
+                 st = Native.overlayState();
+             }
+             return sent && st == 1;
+         }
+ 
+-        private boolean draw(CharSequence text) {
++        private boolean draw(CharSequence text, boolean withGraph) {
+             view.setText(text);
+             int any = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+             view.measure(any, any);
+             int w = view.getMeasuredWidth(), h = view.getMeasuredHeight();
+-            if (w <= 0 || h <= 0) return Native.overlaySet(slot, null, 0, 0, 0);
++            if (w <= 0 || h <= 0) {
++                if (slot == 1) Native.graphRect(0, 0, 0, 0);
++                return Native.overlaySet(slot, null, 0, 0, 0);
++            }
+             view.layout(0, 0, w, h);
+-            int bw = w + inL + inR, bh = h + inT;   // the margin is empty pixels at the block's top and its side(s)
++            float dp = view.getResources().getDisplayMetrics().density;
++            int pad = Math.max(3, Math.round(3 * dp));
++            int gap = Math.max(2, Math.round(2 * dp));
++            int graphH = Math.max(16, Math.round(22 * dp));
++            int stripH = withGraph ? graphH + pad * 2 : 0;
++            int boxW = withGraph ? Math.max(w, Math.round(112 * dp)) : w;
++            int boxH = withGraph ? h + gap + stripH : h;
++            int bw = boxW + inL + inR, bh = boxH + inT;   // the margin is empty pixels at the block's top and its side(s)
+             if (bm == null || bm.getWidth() < bw || bm.getHeight() < bh) {   // a little larger than asked, so a block a few pixels wider does not need a new one
+                 bm = Bitmap.createBitmap(Math.max(bw + 32, bm != null ? bm.getWidth() : 0), Math.max(bh + 16, bm != null ? bm.getHeight() : 0), Bitmap.Config.ARGB_8888);
+                 canvas = new Canvas(bm);
+                 px = ByteBuffer.allocateDirect(bm.getByteCount());
+             }
+             bm.eraseColor(Color.TRANSPARENT);
++            int alpha = Math.round(view.getAlpha() * 255);
+             canvas.save();
+-            canvas.translate(inL, inT);
+-            int save = canvas.saveLayerAlpha(0, 0, w, h, Math.round(view.getAlpha() * 255));   // the view's own alpha, which its parent applies on screen
++            canvas.translate(inL + (boxW - w), inT);
++            int save = canvas.saveLayerAlpha(0, 0, w, h, alpha);   // the view's own alpha, which its parent applies on screen
+             view.draw(canvas);
+             canvas.restoreToCount(save);
+             canvas.restore();
++            if (withGraph) {
++                int stripTop = inT + h + gap;
++                Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
++                bg.setColor(Color.argb((0x80 * alpha + 127) / 255, 0, 0, 0));
++                canvas.drawRoundRect(new RectF(inL, stripTop, inL + boxW, stripTop + stripH), 3 * dp, 3 * dp, bg);
++                Native.graphRect(inL + pad, stripTop + pad, boxW - pad * 2, graphH);
++            } else if (slot == 1) {
++                Native.graphRect(0, 0, 0, 0);
++            }
+             px.rewind();
+             bm.copyPixelsToBuffer(px);   // premultiplied RGBA bytes, as the present blends them
+             return Native.overlaySet(slot, px, bw, bh, bm.getRowBytes());
+diff --git a/android/app/src/main/java/dev/nxnative/android/Prefs.java b/android/app/src/main/java/dev/nxnative/android/Prefs.java
+index 88de46ab9..350487205 100644
+--- a/android/app/src/main/java/dev/nxnative/android/Prefs.java
++++ b/android/app/src/main/java/dev/nxnative/android/Prefs.java
+@@ -46,7 +46,7 @@ final class Prefs {
+     static boolean overlay(Context c, String titleId) { return titleId == null ? overlay(c) : of(c).getBoolean(gameKey("overlay", titleId), overlay(c)); }
+     static void overlay(Context c, String titleId, boolean on) { if (titleId == null) overlay(c, on); else of(c).edit().putBoolean(gameKey("overlay", titleId), on).commit(); }
+     /** The overlay's item keys (Overlay.ITEMS, in its order): the game's own values are kept per key */
+-    static final String[] OVERLAY_KEYS = {"fps", "throttle", "gpu", "cpu", "battery", "tag", "memory", "simple"};
++    static final String[] OVERLAY_KEYS = {"fps", "throttle", "gpu", "cpu", "battery", "tag", "memory", "graph", "simple"};
+     /** Whether the game has its own overlay settings (the switch or any item) */
+     static boolean ownOverlay(Context c, String titleId) {
+         SharedPreferences p = of(c);
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index a16e4f205..624065c00 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1105,6 +1105,7 @@
+     <string name="second_screen_note">Auto blacks out the other built-in screen under memory pressure. Always blacks it out from game launch. Applies next launch.</string>
+     <string name="game_auto">Auto</string>
+     <string name="game_memory_the_game_s_and">Memory: the game\'s and the phone\'s</string>
++    <string name="game_frametime_graph">Frame-time graph</string>
+     <string name="game_build_tag">Build tag</string>
+     <string name="game_battery_temperature_and_level">Battery temperature and level</string>
+     <string name="game_cpu_clock_caps">CPU clock caps</string>
+diff --git a/android/host/CMakeLists.txt b/android/host/CMakeLists.txt
+index 3cac85d66..b7658f6cc 100644
+--- a/android/host/CMakeLists.txt
++++ b/android/host/CMakeLists.txt
+@@ -125,8 +125,14 @@ file(GLOB GFX_C CONFIGURE_DEPENDS ${GFX}/*.c ${GFX}/nvn/*.c ${GFX}/tex/*.c ${GFX
+ # (android/README.md, android/NOTICE.md). -DNX_LSFG=OFF (Gradle -PnxLsfg=false) leaves it out: the rest of nxnative is MIT, and vka_framegen.c then still has Native FG (its own MIT pacer, vka_fgnpace.h) and reports LSFG as "not in this build"
+ option(NX_LSFG "Lossless Scaling frame generation (GPL-3.0-or-later)" ON)
+ if(NX_LSFG)
++  set(ZEROFG_VULKAN_HEADERS_DIR "${TP}/vulkan-headers/include" CACHE PATH "")
++  set(ZEROFG_PREBUILT_SHADERS ON CACHE STRING "")
++  add_subdirectory(${TP}/zerofg zerofg)
++  target_sources(zerofg PRIVATE ${GFX}/vk_android/lsfg/zero.cpp)
++  target_compile_options(zerofg PRIVATE -fvisibility=hidden -O2)
+   file(GLOB LSFG_C CONFIGURE_DEPENDS ${GFX}/vk_android/lsfg/*.c)
+-  list(APPEND GFX_C ${LSFG_C})
++  file(GLOB HEXAGON_C CONFIGURE_DEPENDS ${GFX}/vk_android/lsfg/hexagon/*.c)
++  list(APPEND GFX_C ${LSFG_C} ${HEXAGON_C})
+   # Lossless Scaling 4's DLL holds DXBC; DXVK's dxbc front end (zlib/libpng, dm/gfx/vk_android/lsfg/dxbc) translates it to SPIR-V on load.
+   file(GLOB DXBC_SRC CONFIGURE_DEPENDS ${GFX}/vk_android/lsfg/dxbc/src/dxbc/*.cpp ${GFX}/vk_android/lsfg/dxbc/src/spirv/*.cpp ${GFX}/vk_android/lsfg/dxbc/src/util/*.cpp)
+   add_library(nx_dxbc STATIC ${DXBC_SRC} ${GFX}/vk_android/lsfg/lsfg_dxbc.cpp)
+@@ -192,7 +198,7 @@ function(nxhost_add tgt game)
+   set_target_properties(${tgt} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/libnxhost.map)
+   target_link_libraries(${tgt} PRIVATE vpx dav1d zstddec mbedtls nghttp2 aaudio mediandk android log m dl z)   # libvulkan.so is opened at run time (vka_dev.c)
+   if(NX_LSFG)
+-    target_link_libraries(${tgt} PRIVATE nx_dxbc)
++    target_link_libraries(${tgt} PRIVATE nx_dxbc zerofg)
+   endif()
+ endfunction()
+ 
+diff --git a/dm/gfx/nvn/dmsh_abi_vk.h b/dm/gfx/nvn/dmsh_abi_vk.h
+index e6a372ab0..ce8f14383 100644
+--- a/dm/gfx/nvn/dmsh_abi_vk.h
++++ b/dm/gfx/nvn/dmsh_abi_vk.h
+@@ -13,7 +13,7 @@
+ // (vk_android_delta.py abi_digest), so an older library of the same ABI plays while its delta update runs (android/SHADERS.md#delta-updates)
+ // DMSH_VK_ABI_REV: raise it with any change of what the replay expects of a library or its modules that neither header shows (a convention in vk_android_spv.py or
+ // vka_*.c), so such a change moves DMSH_VK_ABI and an older library is no longer played
+-#define DMSH_VK_ABI_REV 1
++#define DMSH_VK_ABI_REV 2
+ #define DMSH_VK_LIB_FILE "dmsh_vk.lib"
+ #define DMSH_VK_LIB_MAGIC 0x4B56534D     // "MSVK"
+ #define DMSH_VK_LIB_VERSION 1
+@@ -56,6 +56,10 @@
+ #define DMSH_VK_POOL_TEX_COUNT 0x100000
+ #define DMSH_VK_POOL_SAMP_BINDING 1
+ #define DMSH_VK_POOL_SAMP_COUNT 0x1000
++#define DMSH_VK_POOL_IMG_BINDING 2
++#define DMSH_VK_POOL_IMG_COUNT 0x10000
++#define DMSH_VK_POOL_TBUF_BINDING 3
++#define DMSH_VK_POOL_TBUF_COUNT 0x10000
+ 
+ // Binding kinds as numbers: the same kinds as dmsh_abi.h's DMSH_KIND_* strings (the comment names each); what fills them is the same as on Metal
+ #define DMSH_VK_KIND_CBUF 1              // cbuf: uniform slot reg (c[3 + reg]), UNIFORM_BUFFER at the bound address and size
+@@ -83,6 +87,8 @@
+                                          // (linear index (z * groups y + y) * groups x + x) uses slice w mod (the bound range / bytes); slices not cleared (shared memory starts undefined)
+ #define DMSH_VK_KIND_IMG_UBO 23          // img_ubo: image handle in uniform slot reg at byte off (low 20 bits the texture ID, as tex_ubo's), STORAGE_IMAGE or STORAGE_TEXEL_BUFFER; flag ATOMIC
+ #define DMSH_VK_KIND_TBUF_UBO 24         // tbuf_ubo: buffer texture handle in uniform slot reg at byte off (low 20 bits texture ID), UNIFORM_TEXEL_BUFFER (vk_android_spv.py row_fetch_buffers)
++#define DMSH_VK_KIND_IMG_POOL 25         // img_pool: set 1 binding 2 (storage image pool by NVN texture ID)
++#define DMSH_VK_KIND_TBUF_POOL 26        // tbuf_pool: set 1 binding 3 (storage texel buffer pool by NVN texture ID)
+ #define DMSH_VK_KIND_UNKNOWN 255         // ?: not placed; the replay refuses the shader
+ 
+ // Binding record flags
+diff --git a/dm/gfx/tools/vk_android_build.py b/dm/gfx/tools/vk_android_build.py
+index ba40a141c..f26e02ef8 100644
+--- a/dm/gfx/tools/vk_android_build.py
++++ b/dm/gfx/tools/vk_android_build.py
+@@ -421,7 +421,11 @@ KIND = {abi.KIND_CBUF: 'CBUF', abi.KIND_C1: 'C1', abi.KIND_DRVCB: 'DRVCB', abi.K
+         abi.KIND_GMEM_MAP: 'GMEM_MAP', abi.KIND_GMEM_LOG: 'GMEM_LOG', abi.KIND_SHARED_SPILL: 'SHARED_SPILL', abi.KIND_IMG_UBO: 'IMG_UBO', abi.KIND_UNKNOWN: 'UNKNOWN'}
+ # A buffer texture whose handle is in the uniform buffer, read as a uniform texel buffer (vk_android_spv.py row_fetch_buffers): a kind of the Android library only
+ KIND_TBUF_UBO = getattr(abi, 'KIND_TBUF_UBO', 'tbuf_ubo')
++KIND_IMG_POOL = getattr(abi, 'KIND_IMG_POOL', 'img_pool')
++KIND_TBUF_POOL = getattr(abi, 'KIND_TBUF_POOL', 'tbuf_pool')
+ KIND[KIND_TBUF_UBO] = 'TBUF_UBO'
++KIND[KIND_IMG_POOL] = 'IMG_POOL'
++KIND[KIND_TBUF_POOL] = 'TBUF_POOL'
+ KIND_NUM = {k: VK['KIND_' + v] for k, v in KIND.items()}
+ SLOT_KINDS = {abi.KIND_CBUF, abi.KIND_SAMP, abi.KIND_SAMP_TEX, abi.KIND_TEX, abi.KIND_IMG, abi.KIND_TBUF, abi.KIND_SBUF, abi.KIND_UBO_PTR, abi.KIND_SBUF_UBO, abi.KIND_TEX_UBO, abi.KIND_SAMP_UBO, abi.KIND_SAMP_ID,
+               abi.KIND_IMG_UBO, KIND_TBUF_UBO}
+@@ -439,6 +443,11 @@ def query_3d_slots(m):
+ POOL_SUFFIX = '_cb0_40000000'   # a handle traced to no slot indexes the pools by its IDs (Program.cs QueryTextureArrayLengthFromPool; dmsh_build.py pool_arrays)
+ 
+ 
++def is_pool_var(nm):
++    """Pool array variables end with POOL_SUFFIX for sampled textures/samplers, or contain POOL_SUFFIX + '_' followed by format for storage images / texel buffers."""
++    return nm.endswith(POOL_SUFFIX) or (POOL_SUFFIX + '_') in nm
++
++
+ # PEANUTS(upstream-candidate) begin: handle type 2 (Ryujinx's SeparateSamplerId), as nxnative ca26ef65 decodes it for Metal (dmsh_reflect.py decode_ubo_samp_id): the texture word in the
+ # driver table c2, the sampler ID itself in a word of the game's own uniform buffer, bank (high 16 bits of slots) - 1, at word ((handle >> 14) & 0x3fff). The Witcher 3: fp_t_cb720898_2000005A
+ # (texture c2 word 0x5A, sampler ID at c[10] word 0); 20,212 bindings in 6,323 of its shaders were left with an undecoded sampler slot and sampled with no sampler of the game's
+@@ -548,9 +557,12 @@ def classify(stage, r, res, m):
+         else: e.update(kind=abi.KIND_C1 if n == 1 else abi.KIND_DRVCB, reg=n)
+     elif desc == spv.VK_STORAGE_BUFFER and re.fullmatch(r'[a-z]+_s(\d+)', nm):
+         e.update(kind=abi.KIND_SBUF, index=int(re.fullmatch(r'[a-z]+_s(\d+)', nm).group(1)))
+-    elif texlike and nm.endswith(POOL_SUFFIX) and r['count'] >= 33:
+-        e.update(kind=abi.KIND_SAMP_POOL if desc == spv.VK_SAMPLER else abi.KIND_TEX_POOL)
+-        if desc not in (spv.VK_SAMPLER, spv.VK_SAMPLED_IMAGE): e['kind'] = abi.KIND_UNKNOWN   # a pool of combined or storage images: not in the ABI
++    elif texlike and is_pool_var(nm) and r['count'] >= 33:
++        if desc == spv.VK_SAMPLER: e['kind'] = abi.KIND_SAMP_POOL
++        elif desc == spv.VK_SAMPLED_IMAGE: e['kind'] = abi.KIND_TEX_POOL
++        elif desc == spv.VK_STORAGE_IMAGE: e['kind'] = KIND_IMG_POOL
++        elif desc == spv.VK_STORAGE_TEXEL: e['kind'] = KIND_TBUF_POOL
++        else: e['kind'] = abi.KIND_UNKNOWN   # a pool of combined images: not in the ABI
+     elif texlike and NS['decode_ubo_tex'](nm):
+         ut, us = NS['decode_ubo_tex'](nm)
+         if desc == spv.VK_SAMPLER: e.update(kind=abi.KIND_SAMP_ID, reg=us[1]) if us[0] == 'id' else e.update(kind=abi.KIND_SAMP_UBO, reg=us[0], off=us[1])
+@@ -615,17 +627,19 @@ def place(stage, binds, m):
+     """Set and binding of each record in the Vulkan ABI, written into the module"""
+     base = BIND_RANGE[stage] * VK['STAGE_BINDINGS']; n = 0
+     for e in sorted(binds, key=lambda e: e['tbind']):
+-        if e['kind'] in (abi.KIND_TEX_POOL, abi.KIND_SAMP_POOL):
++        if e['kind'] in (abi.KIND_TEX_POOL, abi.KIND_SAMP_POOL, KIND_IMG_POOL, KIND_TBUF_POOL):
+             e['set'] = VK['SET_POOL']
+-            e['binding'] = VK['POOL_TEX_BINDING'] if e['kind'] == abi.KIND_TEX_POOL else VK['POOL_SAMP_BINDING']
+-            e['count'] = VK['POOL_TEX_COUNT'] if e['kind'] == abi.KIND_TEX_POOL else VK['POOL_SAMP_COUNT']
++            if e['kind'] == abi.KIND_TEX_POOL: e['binding'], e['count'] = VK['POOL_TEX_BINDING'], VK['POOL_TEX_COUNT']
++            elif e['kind'] == abi.KIND_SAMP_POOL: e['binding'], e['count'] = VK['POOL_SAMP_BINDING'], VK['POOL_SAMP_COUNT']
++            elif e['kind'] == KIND_IMG_POOL: e['binding'], e['count'] = VK['POOL_IMG_BINDING'], VK['POOL_IMG_COUNT']
++            else: e['binding'], e['count'] = VK['POOL_TBUF_BINDING'], VK['POOL_TBUF_COUNT']
+         else:
+             if n >= VK['STAGE_BINDINGS']: raise ValueError(f'more than {VK["STAGE_BINDINGS"]} bindings in one stage')
+             e['set'], e['binding'] = VK['SET_DRAW'], base + n; n += 1
+         m.set_binding(e['id'], e['set'], e['binding'])
+         if e['kind'] in SLOT_KINDS and e.get('reg') is None: e['flags'] |= VK['BF_NOSLOT']
+-        if e['kind'] in (abi.KIND_IMG, abi.KIND_IMG_UBO) and m_atomic(m, e['id']): e['flags'] |= VK['BF_ATOMIC']
+-        if e['kind'] in (abi.KIND_IMG, abi.KIND_IMG_UBO) and m_writes(m, e['id']): e['flags'] |= VK['BF_RW']
++        if e['kind'] in (abi.KIND_IMG, abi.KIND_IMG_UBO, KIND_IMG_POOL, KIND_TBUF_POOL) and m_atomic(m, e['id']): e['flags'] |= VK['BF_ATOMIC']
++        if e['kind'] in (abi.KIND_IMG, abi.KIND_IMG_UBO, KIND_IMG_POOL, KIND_TBUF_POOL) and m_writes(m, e['id']): e['flags'] |= VK['BF_RW']
+ 
+ 
+ def m_atomic(m, vid):   # an image texel pointer on this image: its atomics
+@@ -757,6 +771,9 @@ def finish(key, w, job, c1):
+     binds, tex_pool = pool_textures(stage, binds, res, m)   # past the stage's binding range: single uniform-buffer textures read through the pools
+     try: place(stage, binds, m)
+     except ValueError as e: return 'reflection failed', str(e)[:160], None
++    img_pools = {e['id'] for e in binds if e['kind'] == KIND_IMG_POOL}
++    tbuf_pools = {e['id'] for e in binds if e['kind'] == KIND_TBUF_POOL}
++    if img_pools or tbuf_pools: spv.mark_pool_nonuniform(m, img_pools, tbuf_pools)
+     gmem_tables = {e['id'] for e in binds if e['kind'] == abi.KIND_GMEM_MAP}
+     gmem_info = {}
+     if not hmma: spv.cache_raw_loads(m, gmem_tables, gmem_info)   # the raw load helpers' runs read at once from the pool entry kept last (vk_android_spv.py cache_raw_loads)
+diff --git a/dm/gfx/tools/vk_android_spv.py b/dm/gfx/tools/vk_android_spv.py
+index 9433069ec..dc5d2d1a3 100644
+--- a/dm/gfx/tools/vk_android_spv.py
++++ b/dm/gfx/tools/vk_android_spv.py
+@@ -29,7 +29,9 @@ CAPS = {1: 'Shader', 2: 'Geometry', 3: 'Tessellation', 25: 'ImageGatherExtended'
+         55: 'StorageImageReadWithoutFormat', 56: 'StorageImageWriteWithoutFormat', 57: 'MultiViewport', 61: 'GroupNonUniform', 62: 'GroupNonUniformVote',
+         63: 'GroupNonUniformArithmetic', 64: 'GroupNonUniformBallot', 65: 'GroupNonUniformShuffle', 66: 'GroupNonUniformShuffleRelative', 67: 'GroupNonUniformClustered',
+         68: 'GroupNonUniformQuad', 4423: 'SubgroupBallotKHR', 4431: 'SubgroupVoteKHR', 5251: 'GeometryShaderPassthroughNV', 5254: 'ShaderViewportIndexLayerEXT',
+-        5255: 'ShaderViewportMaskNV', 5347: 'PhysicalStorageBufferAddresses', 5363: 'FragmentShaderSampleInterlockEXT', 5372: 'FragmentShaderShadingRateInterlockEXT',
++        5255: 'ShaderViewportMaskNV', 5301: 'ShaderNonUniform', 5307: 'SampledImageArrayNonUniformIndexing',
++        5309: 'StorageImageArrayNonUniformIndexing', 5312: 'StorageTexelBufferArrayNonUniformIndexing',
++        5347: 'PhysicalStorageBufferAddresses', 5363: 'FragmentShaderSampleInterlockEXT', 5372: 'FragmentShaderShadingRateInterlockEXT',
+         5378: 'FragmentShaderPixelInterlockEXT', 5379: 'DemoteToHelperInvocation', 6022: 'CooperativeMatrixKHR', 6033: 'AtomicFloat32AddEXT',
+         5013: 'ImageGatherBiasLodAMD', 5568: 'IntegerFunctions2INTEL', 5283: 'MeshShadingEXT'}
+ 
+@@ -2829,3 +2831,47 @@ def hmma_lds(m, keep=None):
+     m.index()
+     promote_locals(m)
+     return calls
++
++
++def mark_pool_nonuniform(m, img_pools, tbuf_pools):
++    """Decorate dynamic access chains and loads of bindless set-1 storage image / storage texel buffer pools with NonUniform and required capabilities."""
++    DEC_NON_UNIFORM = 5300
++    CAP_SHADER_NON_UNIFORM = 5301
++    CAP_STORAGE_IMG_NON_UNIFORM = 5309
++    CAP_STORAGE_TBUF_NON_UNIFORM = 5312
++    targets = set(img_pools) | set(tbuf_pools)
++    if not targets: return 0
++    to_dec = set()
++    used_img, used_tbuf = False, False
++    ac_ids = set()
++    for x in m.ins:
++        op = x[0] & 0xffff
++        if op in (OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN) and len(x) >= 5 and x[3] in targets:
++            ac_ids.add(x[2])
++            to_dec.add(x[2])
++            if x[3] in img_pools: used_img = True
++            if x[3] in tbuf_pools: used_tbuf = True
++        elif op in (OP_LOAD, OP_COPY_OBJECT) and len(x) >= 4 and x[3] in ac_ids:
++            to_dec.add(x[2])
++    if not to_dec: return 0
++    need_caps = {CAP_SHADER_NON_UNIFORM}
++    if used_img: need_caps.add(CAP_STORAGE_IMG_NON_UNIFORM)
++    if used_tbuf: need_caps.add(CAP_STORAGE_TBUF_NON_UNIFORM)
++    need_caps -= set(m.caps)
++    if need_caps:
++        at = max(k for k, y in enumerate(m.ins) if (y[0] & 0xffff) == OP_CAPABILITY) + 1
++        for c in sorted(need_caps):
++            m.ins.insert(at, [2 << 16 | OP_CAPABILITY, c])
++            at += 1
++    ext_name = 'SPV_EXT_descriptor_indexing'
++    has_ext = any((y[0] & 0xffff) == OP_EXTENSION and string_at(y, 1)[0] == ext_name for y in m.ins)
++    if not has_ext and m.header[1] < 0x00010500:
++        at = max(k for k, y in enumerate(m.ins) if (y[0] & 0xffff) in (OP_CAPABILITY, OP_EXTENSION)) + 1
++        m.ins.insert(at, [1 + len(lit_string(ext_name)) << 16 | OP_EXTENSION, *lit_string(ext_name)])
++    already = {y[1] for y in m.ins if (y[0] & 0xffff) == OP_DECORATE and len(y) >= 3 and y[2] == DEC_NON_UNIFORM}
++    add = sorted(to_dec - already)
++    if add:
++        at = max(k for k, y in enumerate(m.ins) if (y[0] & 0xffff) in (OP_DECORATE, OP_MEMBER_DECORATE)) + 1
++        m.ins[at:at] = [[3 << 16 | OP_DECORATE, ident, DEC_NON_UNIFORM] for ident in add]
++    m.index()
++    return len(add)
+diff --git a/dm/gfx/vk_android/vk_android.h b/dm/gfx/vk_android/vk_android.h
+index faa25583a..f76f74884 100644
+--- a/dm/gfx/vk_android/vk_android.h
++++ b/dm/gfx/vk_android/vk_android.h
+@@ -31,6 +31,7 @@ __attribute__((visibility("default"))) void nxhost_framegen_set(int on, int mult
+ __attribute__((visibility("default"))) void nxhost_framegen_quality(int quality);
+ __attribute__((visibility("default"))) int nxhost_framegen_status(char *buf, int n);
+ __attribute__((visibility("default"))) void nxhost_framegen_engine(int mv);   // vka_fgprof.c: the launcher's engine choice while the game runs (1 Native FG, 0 LSFG)
++__attribute__((visibility("default"))) void nxhost_framegen_zero(int zero);   // vka_framegen.c: ZeroFG engine selection while the game runs (1 ZeroFG, 0 LSFG)
+ // Where the letterboxed picture sits in the window's free space, never scaled or cropped: x 0 = left, 1 = right; y 0 = top, 1 = bottom (as the user sees it); 0.5 = centred,
+ // the default. Taken from the next present; values outside 0..1 are clamped
+ __attribute__((visibility("default"))) void nxhost_picture_place(float x, float y);
+diff --git a/dm/gfx/vk_android/vka.h b/dm/gfx/vk_android/vka.h
+index 5e413506a..63921b140 100644
+--- a/dm/gfx/vk_android/vka.h
++++ b/dm/gfx/vk_android/vka.h
+@@ -117,7 +117,7 @@ void vka_exec_counts(uint64_t *ops, uint64_t *subs, uint64_t *rec_ns);   // vka_
+ typedef struct {
+     VkInstance inst; VkPhysicalDevice pd; VkDevice dev; VkQueue q; uint32_t qf;
+     VkPhysicalDeviceProperties props; VkPhysicalDeviceMemoryProperties memp;
+-    int placed, placed_range, unmap_reserve, fd_alias, bda, uab, display_timing, has_android_surface;
++    int placed, placed_range, unmap_reserve, fd_alias, bda, uab, uab_img, uab_tbuf, display_timing, has_android_surface;
+     int ray_query, rt_store;
+     uint32_t as_scratch_alignment;
+     int int64;   // shaderInt64: 64-bit integers in shaders (vka_shader.c lib_words rewrites the modules that use them only for buffer addresses when the device has none)
+diff --git a/dm/gfx/vk_android/vka_bind.c b/dm/gfx/vk_android/vka_bind.c
+index 53447cfa9..34af3a748 100644
+--- a/dm/gfx/vk_android/vka_bind.c
++++ b/dm/gfx/vk_android/vka_bind.c
+@@ -70,7 +70,7 @@ int vka_walk(const vka_bstate *s, int st, const dmsh_vk_entry *e, const dmsh_vk_
+     for (unsigned i = 0; i < e->bind_count; i++) {
+         const dmsh_vk_bind *b = &bs[i];
+         if (b->kind == DMSH_VK_KIND_UNKNOWN) return refuse(why, whyn, "binding %u has no placed kind", b->binding);
+-        if (b->set == DMSH_VK_SET_POOL || b->kind == DMSH_VK_KIND_TEX_POOL || b->kind == DMSH_VK_KIND_SAMP_POOL) { if (uses_pool) *uses_pool = 1; continue; }
++        if (b->set == DMSH_VK_SET_POOL || b->kind == DMSH_VK_KIND_TEX_POOL || b->kind == DMSH_VK_KIND_SAMP_POOL || b->kind == DMSH_VK_KIND_IMG_POOL || b->kind == DMSH_VK_KIND_TBUF_POOL) { if (uses_pool) *uses_pool = 1; continue; }
+         unsigned cnt = b->count ? b->count : 1;
+         for (unsigned k = 0; k < cnt; k++) {
+             if (n >= max) return refuse(why, whyn, "more than %d descriptors", max);
+diff --git a/dm/gfx/vk_android/vka_dev.c b/dm/gfx/vk_android/vka_dev.c
+index a5414ce82..c3a7eec52 100644
+--- a/dm/gfx/vk_android/vka_dev.c
++++ b/dm/gfx/vk_android/vka_dev.c
+@@ -2,6 +2,9 @@
+ // Feature and extension choices follow the probe of android/spike (results/honor-pnm-n49.md): placed memory maps, buffer device addresses, update-after-bind arrays, display timing
+ #if defined(__ANDROID__)
+ #include "vka.h"
++#ifdef NX_LSFG
++#include "lsfg/zero.h"
++#endif
+ #include <dlfcn.h>
+ #include <sys/mman.h>
+ #include <stdio.h>
+@@ -301,6 +304,9 @@ static int init_once(void) {
+     VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f11};
+     if (x_ray) { fas.pNext = f13.pNext; frq.pNext = &fas; f13.pNext = &frq; }
+     vk.vkGetPhysicalDeviceFeatures2(V.pd, &f2);
++#ifdef NX_LSFG
++    zero_device(f13.synchronization2 && f2.features.shaderStorageImageExtendedFormats);
++#endif
+     V.image_compression_control = x_comp && comp.imageCompressionControl;
+     V.rt_store = f2.features.shaderStorageImageWriteWithoutFormat;
+     V.ray_query = x_ray && fas.accelerationStructure && frq.rayQuery && f12.bufferDeviceAddress && VKA_ENV("DM_VK_RT", 0);
+@@ -342,6 +348,8 @@ static int init_once(void) {
+     V.int64 = f2.features.shaderInt64;   // (enabled with the rest of f2)
+     V.demote = f13.shaderDemoteToHelperInvocation && VKA_ENV("DM_VK_KILL_DEMOTE", 1);   // (enabled with the rest of f13; DM_VK_KILL_DEMOTE=0: early discards as built)
+     V.bda = f12.bufferDeviceAddress; V.uab = f12.descriptorBindingSampledImageUpdateAfterBind && f12.descriptorBindingPartiallyBound && f12.runtimeDescriptorArray;
++    V.uab_img = V.uab && f12.descriptorBindingStorageImageUpdateAfterBind;
++    V.uab_tbuf = V.uab && f12.descriptorBindingStorageTexelBufferUpdateAfterBind;
+     V.sampled_nonuniform = f12.shaderSampledImageArrayNonUniformIndexing;
+     V.placed = placed && fmp.memoryMapPlaced; V.placed_range = placed && fmp.memoryMapRangePlaced; V.unmap_reserve = placed && fmp.memoryUnmapReserve;
+     float prio = 1.f;
+diff --git a/dm/gfx/vk_android/vka_draw.c b/dm/gfx/vk_android/vka_draw.c
+index 7f262b111..c9ccc8937 100644
+--- a/dm/gfx/vk_android/vka_draw.c
++++ b/dm/gfx/vk_android/vka_draw.c
+@@ -241,7 +241,7 @@ VkDescriptorSet vka_draw_set_alloc(VkDescriptorSetLayout l) {
+             if (i == MAXPOOLS) { VRED_ONCE("descriptor pools exhausted in one submission"); return VK_NULL_HANDLE; }
+             VkDescriptorPoolSize ps[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 8192}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2048}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 8192},
+                                          {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1024}, {VK_DESCRIPTOR_TYPE_SAMPLER, 1024}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1024},
+-                                         {VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 256}, {VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 256}};
++                                         {VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 1024}, {VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 1024}};
+             VkDescriptorPoolCreateInfo pi = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 1024, .poolSizeCount = sizeof ps / sizeof *ps, .pPoolSizes = ps};
+             if (vk.vkCreateDescriptorPool(V.dev, &pi, NULL, &g_dp[g_slot][i])) { VRED_ONCE("descriptor pool not made"); return VK_NULL_HANDLE; }
+             g_ndp[g_slot]++;
+diff --git a/dm/gfx/vk_android/vka_framegen.c b/dm/gfx/vk_android/vka_framegen.c
+index c3e115495..067ec7f02 100644
+--- a/dm/gfx/vk_android/vka_framegen.c
++++ b/dm/gfx/vk_android/vka_framegen.c
+@@ -23,9 +23,12 @@ VkImage vka_fgmv_direct(uint64_t count, unsigned fk, const vka_fgui_frame *u, in
+ #ifdef NX_LSFG
+ #include "vka_fg_pace.h"
+ #include "lsfg/lsfg.h"
++#include "lsfg/lsfg_budget.h"
++#include "lsfg/lsfg_hex.h"
++#include "lsfg/zero.h"
+ #endif
+ 
+-static _Atomic int g_on = -1, g_mult = 2, g_target, g_flow = 75, g_quality, g_state;   // g_state: 0 off, 1 generating, 2 on and not generating, -1 unavailable
++static _Atomic int g_on = -1, g_mult = 2, g_target, g_flow = 75, g_quality, g_zero = -1, g_state;   // g_state: 0 off, 1 generating, 2 on and not generating, -1 unavailable
+ static char g_reason[256] = "off";
+ static pthread_mutex_t g_rmu = PTHREAD_MUTEX_INITIALIZER;
+ #define FB "Native FG is not available for this game: "   // the fallback's status (vka_fgprof_fallback)
+@@ -42,6 +45,10 @@ static void settings_init(void) {
+     if ((e = getenv("DM_LSFG_TARGET"))) atomic_store(&g_target, atoi(e));
+     if ((e = getenv("DM_LSFG_FLOW"))) atomic_store(&g_flow, atoi(e));
+     if ((e = getenv("DM_LSFG_QUALITY"))) atomic_store(&g_quality, atoi(e) != 0);
++    if (atomic_load(&g_zero) == -1) {
++        e = getenv("DM_ZEROFG");
++        atomic_store(&g_zero, e && atoi(e) ? 1 : 0);
++    }
+     e = getenv("DM_LSFG");
+     atomic_compare_exchange_strong(&g_on, &exp, e && atoi(e) ? 1 : 0);
+ }
+@@ -57,6 +64,10 @@ void nxhost_framegen_quality(int quality) {
+     settings_init();
+     if (atomic_exchange(&g_quality, quality != 0) != (quality != 0)) VLOG("frame generation: %s shaders", quality ? "quality" : "performance");
+ }
++void nxhost_framegen_zero(int zero) {
++    settings_init();
++    if (atomic_exchange(&g_zero, zero != 0) != (zero != 0)) VLOG("frame generation: engine -> %s", zero ? "ZeroFG" : "LSFG");
++}
+ 
+ int nxhost_framegen_status(char *buf, int n) {
+     settings_init();
+@@ -162,7 +173,13 @@ static struct {
+     size_t fit_held, fit_pending; double fit_since; int fit_set;   // the refresh cap's held verdict (cap_hold)
+     int auto_flow, af_user, af_dir; double af_since, fg_ms, fg_at;   // the flow the GPU time allows (autoflow), the GPU time's average and when it was last measured
+     int in_pre[2], in_mv[2];           // each chain input holds the picture without UI / its frame had DLSS motion vectors (vka_fgui.c)
++    int hex, hex_requested;            // Hexagon NPU Tier 2 active / requested
+ } F;
++static struct {
++    int enabled, paced;
++    vka_img *input[2];
++    VkImageView view[2];
++} Z;
+ 
+ // The pacing seam: all the frame generation takes from the pacer (lsfg/lsfg_pacer.c, GPL-3.0-or-later) is a plan (warm, the generated frames for the next game frame),
+ // the smoothed game frame interval, the count it is told was generated, and its floor for the status. A pacer of another licence would replace these five.
+@@ -201,7 +218,16 @@ static int device_ok(void) {
+ }
+ 
+ static int load(void) {
++    int want_zero = atomic_load(&g_zero) > 0;
++    if (Z.enabled != want_zero) {
++        teardown();
++        Z.enabled = want_zero;
++        F.state = 0;
++    }
+     if (F.state) return F.state > 0;
++    Z.paced = Z.enabled && V.display_timing && VKA_ENV("DM_ZEROPACER", 1);
++    if (Z.enabled) { F.state = 1; return 1; }
++    if (F.mods.n) { F.state = 1; return 1; }
+     if (!device_ok()) return 0;
+     const char *path = getenv("DM_LSFG_DLL");
+     if (!path || !*path) { unavailable("%s", "no Lossless.dll (the launcher looks in Documents/Emulation/bios, Switch2 and the app's files; or pick it in the launcher)"); return 0; }
+@@ -218,9 +244,18 @@ static void lsfg_unpin_done(void) {
+     for (int i = 0; i < NFG; i++) if (F.fr[i].fence && vk.vkWaitForFences(V.dev, 1, &F.fr[i].fence, VK_TRUE, 0) == VK_SUCCESS) vka_fgui_unpin((unsigned)i);
+ }
+ static void teardown(void) {
+-    if (!F.chain && !F.out[0]) return;
++    if (!F.chain && !F.out[0] && !Z.input[0]) return;
+     vka_queue_idle();   // (a CPU wait: a gate holding the queue opens, vka_dev.c)
+     vka_fg_unpin_done();
++    zero_close();
++    for (int i = 0; i < 2; i++) {
++        if (Z.view[i]) vk.vkDestroyImageView(V.dev, Z.view[i], NULL);
++        if (Z.input[i]) vka_tex_drop(Z.input[i]);
++        Z.view[i] = VK_NULL_HANDLE;
++        Z.input[i] = NULL;
++    }
++    lsfg_hex_close();
++    F.hex = F.hex_requested = 0;
+     for (int i = 0; i < NFG; i++) {
+         if (F.fr[i].held) { vka_tex_drop(F.fr[i].held); F.fr[i].held = NULL; }
+         if (F.fr[i].raw) { vka_tex_drop(F.fr[i].raw); F.fr[i].raw = NULL; }
+@@ -294,6 +329,19 @@ static int rebuild_now(VkExtent2D e, int flow, size_t gens, int quality) {
+     VkImage imgs[LSFG_MAX_GENERATIONS] = {0};
+     for (size_t i = 0; i < gens && i < LSFG_MAX_GENERATIONS; i++) { if (!(F.out[i] = out_new(e, (int)i, &F.out_view[i]))) { teardown(); return 0; } imgs[i] = F.out[i]->img; }
+     uint64_t t0 = now_ns();
++    if (Z.enabled) {
++        for (int i = 0; i < 2; i++) {
++            Z.input[i] = out_new(e, LSFG_MAX_GENERATIONS + i, &Z.view[i]);
++            if (!Z.input[i]) { teardown(); return 0; }
++        }
++        if (!zero_open(vk.vkGetInstanceProcAddr, V.inst, V.pd, V.dev, e, (unsigned)gens, Z.paced)) {
++            teardown();
++            return 0;
++        }
++        F.ext = e; F.flow = flow; F.gens = gens; F.quality = quality; F.cgen++;
++        VLOG("ZeroFG 1.3.0: %ux%u, up to %zu generated, ZeroPacer %s", e.width, e.height, gens, Z.paced ? "on" : "off");
++        return 1;
++    }
+     F.chain = lsfg_chain_new(&F.mods, e, flow ? flow / 100.0f : 1.0f, gens, quality, imgs, F.out_view);
+     if (!F.chain) { teardown(); return 0; }
+     F.ext = e; F.flow = flow; F.gens = gens; F.quality = quality; F.cgen++;
+@@ -328,10 +376,12 @@ static void gputime_take(unsigned k) {   // slot k's fence is signalled
+     if (T.get(V.dev, T.qp, 2 * k, 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) || t[1] <= t[0]) return;
+     if (TA.serial != F.fr[k].serial || TA.cgen != F.fr[k].cgen) { memset(&TA, 0, sizeof TA); TA.serial = F.fr[k].serial; TA.cgen = F.fr[k].cgen; }
+     double ms = (double)(t[1] - t[0]) * T.tick / 1e6;
+-    if (F.fr[k].ng && F.fr[k].flow == F.flow) { F.fg_ms = F.fg_ms > 0 ? F.fg_ms + (ms - F.fg_ms) * 0.1 : ms; F.fg_at = mono_s(); }   // (autoflow: this chain's frames that generated)
++    if (Z.paced && F.fr[k].ng && F.fr[k].cgen == F.cgen) zero_duration(t[0] * T.tick, t[1] * T.tick);
++    if (!F.hex && F.fr[k].ng && F.fr[k].flow == F.flow) { F.fg_ms = F.fg_ms > 0 ? F.fg_ms + (ms - F.fg_ms) * 0.1 : ms; F.fg_at = mono_s(); }   // (autoflow: this chain's frames that generated)
+     TA.n++; TA.sum += ms; TA.ng += (double)F.fr[k].ng; if (ms > TA.max) TA.max = ms;
+     if (TA.n == 600) {
+-        VLOG("frame generation: GPU %.2f ms a game frame on average (%.2f at most), %.2f generated frames a game frame, %s order, %s shaders, %ux%u flow %d%%; %u game frames "
++        if (Z.enabled) VLOG("ZeroFG: GPU %.2f ms average (%.2f max) at %ux%u", TA.sum / TA.n, TA.max, F.ext.width, F.ext.height);
++        else VLOG("frame generation: GPU %.2f ms a game frame on average (%.2f at most), %.2f generated frames a game frame, %s order, %s shaders, %ux%u flow %d%%; %u game frames "
+              "not generated meanwhile for a still picture", TA.sum / TA.n, TA.max, TA.ng / TA.n, TA.serial ? "serial (DM_LSFG_SCHED=0)" : "wavefront",
+              F.quality ? "quality" : "performance", F.ext.width, F.ext.height, F.flow, F.still_frames);
+         int s = TA.serial; unsigned cg = TA.cgen; memset(&TA, 0, sizeof TA); TA.serial = s; TA.cgen = cg; F.still_frames = 0;
+@@ -346,7 +396,11 @@ static float half_f(uint16_t h) {
+     return s ? -v : v;
+ }
+ static void fg_dump(unsigned k, uint64_t count, size_t ng) {
+-    lsfg_dbg_img im[16]; int n = lsfg_chain_debug_images(F.chain, im, 12);
++    lsfg_dbg_img im[16]; int n = 0;
++    if (Z.enabled) {
++        im[n++] = (lsfg_dbg_img){Z.input[(count & 1) ^ 1]->img, F.ext, VK_FORMAT_R8G8B8A8_UNORM, "previous"};
++        im[n++] = (lsfg_dbg_img){Z.input[count & 1]->img, F.ext, VK_FORMAT_R8G8B8A8_UNORM, "current"};
++    } else n = lsfg_chain_debug_images(F.chain, im, 12);
+     for (size_t g = 0; g < ng && n < 16; g++) { static const char *gn[3] = {"gen0", "gen1", "gen2"}; im[n++] = (lsfg_dbg_img){F.out[g]->img, F.ext, VK_FORMAT_R8G8B8A8_UNORM, gn[g]}; }
+     VkDeviceSize off[16], tot = 0;
+     for (int i = 0; i < n; i++) { int bpp = im[i].fmt == VK_FORMAT_R8_UNORM ? 1 : im[i].fmt == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : 4; off[i] = tot; tot += ((VkDeviceSize)im[i].ext.width * im[i].ext.height * bpp + 255) & ~(VkDeviceSize)255; }
+@@ -465,18 +519,15 @@ static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t
+         int pw = 0, ph = 0; vka_present_picture_size(cw, ch, &pw, &ph);
+         if (pw >= 64 && ph >= 64 && pw < cw && ph < ch) { e = (VkExtent2D){(uint32_t)pw, (uint32_t)ph}; fit = 1; }
+     }
++    if (Z.enabled) { target = 0; flow = 100; }
+     // Room for the generated frames the settings can ask for (each has working images of its own, lsfg_chain.c): the multiplier's, or all with a target rate. A larger
+     // multiplier makes the chain again; a smaller one keeps it until it is made again for another reason
+     size_t gens = target > 0 ? LSFG_MAX_GENERATIONS : (size_t)((mult < 2 ? 2 : mult > 4 ? 4 : mult) - 1);
+     // The shader set: quality when asked for and the DLL has it (else performance, said once in the log and in the status)
+-    int quality = atomic_load(&g_quality) && F.mods.quality;
+-    if (atomic_load(&g_quality) && !F.mods.quality) VRED_ONCE("frame generation: quality asked for, but this Lossless.dll has no quality shader set: performance");
+-    // Autoflow (DM_LSFG_AUTOFLOW=<% of the game's frame interval>, live, default 25; 0 = off): the flow resolution the user picked is the most it uses. While frame
+-    // generation's measured GPU time (DM_LSFG_GPUTIME; the average of the frames that generated, at this chain's flow) takes more than that share of the game's frame
+-    // interval for 2 s, the flow drops a step of 25 points (not under 25 %); while a step up would keep it under 0.8 of the share (the time taken to grow with the flow's
+-    // area) for 10 s, it rises a step, never above the user's. Each step makes the chain again (its pipelines are kept). The pacer only drops generated frames when the
+-    // game slows; this lowers their cost first
+-    {
++    int quality = !Z.enabled && atomic_load(&g_quality) && F.mods.quality;
++    if (!Z.enabled && atomic_load(&g_quality) && !F.mods.quality) VRED_ONCE("frame generation: quality asked for, but this Lossless.dll has no quality shader set: performance");
++    // Autoflow (DM_LSFG_AUTOFLOW=<% of the game's frame interval>, live, default 25; 0 = off): LSFG GPU only
++    if (!Z.enabled) {
+         int user = flow > 0 ? flow : 100, budget = VKA_ENV("DM_LSFG_AUTOFLOW", 25);
+         if (budget <= 0 || !F.auto_flow || F.auto_flow > user || F.af_user != user) { F.auto_flow = user; F.af_user = user; F.af_dir = 0; }
+         else if (F.fg_ms > 0 && tnow - F.fg_at < 1.0 && pace_interval() > 0) {
+@@ -493,8 +544,8 @@ static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t
+         } else F.af_dir = 0;
+         flow = F.auto_flow;
+     }
+-    if (!F.chain || F.ext.width != e.width || F.ext.height != e.height || F.flow != flow || F.gens < gens || F.quality != quality) {
+-        if (!rebuild(e, flow, gens, quality)) { vka_tex_drop(im); unavailable("%s", "the frame generation chain could not be made (see the [RED] lines)"); vka_fps_fg(-1, 1); return 0; }
++    if ((!F.chain && !Z.input[0]) || F.ext.width != e.width || F.ext.height != e.height || F.flow != flow || F.gens < gens || F.quality != quality) {
++        if (!rebuild(e, flow, gens, quality)) { vka_tex_drop(im); unavailable("%s", Z.enabled ? "ZeroFG unavailable on this GPU or at this resolution" : "the frame generation chain could not be made (see the [RED] lines)"); vka_fps_fg(-1, 1); return 0; }
+     }
+     size_t cap = F.gens;   // the generated frames a game frame can have
+     // The game frame's interval from the game's side (DM_LSFG_PACE_GAME, live, on): measured here, on the present thread, a present backlog lengthened it, the holds with
+@@ -510,7 +561,7 @@ static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t
+     size_t ng = warm && F.warm_streak >= 2 ? plan.generations : 0;
+     if (ng > cap) ng = cap;
+     probe_poll();   // (the still-picture check: the submissions done since; LSFG's chain only)
+-    int still = ng && F.still >= 2 && F.probe_buf && VKA_ENV("DM_LSFG_STILL", 1);
++    int still = !F.hex && !Z.enabled && ng && F.still >= 2 && F.probe_buf && VKA_ENV("DM_LSFG_STILL", 1);
+     if (still) { ng = 0; pace_issued(0); F.still_frames++; }
+     // The panel shows one image a refresh (FIFO): more images per game frame than refreshes in the game's period hold the present thread, and the game behind it, to a
+     // fraction of its rate. The window asks for the output rate (out_period above), but the system may keep the panel lower: on the Honor phone (LTPO) it sometimes stayed at
+@@ -538,7 +589,23 @@ static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t
+         if (ng > fit_n) { ng = fit_n; capped = 1; pace_issued(ng); }   // the pacer counts what was generated (its unloaded rate is measured on frames without)
+     }
+ 
+-    unsigned k = F.fi % NFG;
++    // Optional Hexagon NPU Tier 2 offload (2x, performance, fixed rate) + BacterIA HUD protection
++    int request_hex = !Z.enabled && !target && mult == 2 && !quality && (!rns || !F.fit_set || F.fit_held) &&
++        getenv("DM_LSFG_DSP_DIR") && VKA_ENV("DM_LSFG_HEXAGON", 1);
++    int hex = request_hex && lsfg_hex_ready(e, flow, tnow);
++    if ((!request_hex && F.hex_requested) || (!hex && F.hex)) {
++        vka_queue_idle();
++        lsfg_hex_close();
++    }
++    F.hex_requested = request_hex;
++    int hud_hold = hex && lsfg_hex_hud(period);
++    if (F.hex != hex) {
++        F.fg_ms = 0; F.af_dir = 0; F.still = 0;
++        F.warm_streak = 0; ng = 0; pace_issued(0);
++        F.hex = hex;
++    }
++
++    unsigned k = F.fi % (Z.enabled ? 2 : NFG);
+     if (!F.fr[k].cb) {
+         if (!F.pool) { VkCommandPoolCreateInfo pi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = V.qf}; vk.vkCreateCommandPool(V.dev, &pi, NULL, &F.pool); }
+         VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = F.pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
+@@ -548,6 +615,10 @@ static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t
+     if (!fg_slot_ready(F.fr[k].fence)) { vka_tex_drop(im); return 0; }
+     F.fi++;
+     gputime_take(k); probe_poll();
++    if (Z.enabled) {
++        ng = zero_plan((unsigned)mult, (unsigned)ng, now_ns(), rns);
++        pace_issued(ng);
++    }
+     vka_fgt_fg_done(k);   // the slot's last timestamps
+     vka_fgui_post_done(k);   // the slot's cut decision (DM_FG_CUT_LOG)
+     if (F.fr[k].held) { vka_tex_drop(F.fr[k].held); F.fr[k].held = NULL; }
+@@ -562,18 +633,25 @@ static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t
+     vka_crumb_present(cb, CRP_START, "frame generation");   // DM_VK_CRUMBS>=1: the present's lane (vka_exec.c); present_main named the present
+     // DM_LSFG_SCHED=0 (live): the generated frames one after another with a barrier before every pass (Eden's order) instead of the wavefront (lsfg_chain.c), for A/B.
+     // DM_LSFG_GPUTIME: LSFG's chain only (the motion-vector engine has its own timing, vka_fgmv.c)
+-    int in_order = !VKA_ENV("DM_LSFG_SCHED", 1), timed = ng && VKA_ENV("DM_LSFG_GPUTIME", 1) && gputime_ok();
++    int in_order = !VKA_ENV("DM_LSFG_SCHED", 1), timed = !hex && ng && VKA_ENV("DM_LSFG_GPUTIME", 1) && gputime_ok();
+     if (timed) T.reset(cb, T.qp, 2 * k, 2);
+     vka_barrier(cb);   // the replay's writes to the window texture, and the presents still reading the outputs (earlier submissions)
+     if (timed) T.write(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, T.qp, 2 * k);
+     vka_fgt_fg_begin(cb, k);
++    if (Z.enabled && !count) {
++        for (int i = 0; i < 2; i++)
++            vka_img_barrier(cb, Z.input[i]->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
++        for (size_t i = 0; i < F.gens; i++)
++            vka_img_barrier(cb, F.out[i]->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
++    }
+     // DM_FG_UI=layer: the chain reads this frame's picture without UI (vka_fgui.c), when its frame has one of the chain's size
+     vka_fgui_frame u; int ugot = vka_fgui_take(serial, &u, k);   // (pinned until this slot's fence)
+     if (ugot && u.has_ui) vka_fgui_ndsr_layer(cb, k, im, cx, cy, cw, ch, &u);   // fg_ui_src ndsr: C's UI layer from its window image, before its first read (else no picture without UI)
+-    VkImage in_c = lsfg_chain_input(F.chain, count);   // the input this frame is copied into
++    VkImage in_c = Z.enabled ? Z.input[count & 1]->img : lsfg_chain_input(F.chain, count);   // the input this frame is copied into
++    VkImage in_prev = Z.enabled ? Z.input[(count + 1) & 1]->img : lsfg_chain_input(F.chain, count + 1);
+     // ... only while C's UI layer can be put over the generated frames after them (vka_fgpost.h): else the picture with UI
+-    int want_pre = ugot && u.has_ui && vka_fgui_layer() && u.w == e.width && u.h == e.height && !cx && !cy, cutg = vka_fgui_cut();
+-    int use_pre = fgpost_use_pre(want_pre, 1, want_pre && vka_fgui_post_can(k, lsfg_chain_input(F.chain, count + 1), in_c));
++    int want_pre = !Z.enabled && !hex && ugot && u.has_ui && vka_fgui_layer() && u.w == e.width && u.h == e.height && !cx && !cy, cutg = !Z.enabled && !hex && vka_fgui_cut();
++    int use_pre = fgpost_use_pre(want_pre, 1, want_pre && vka_fgui_post_can(k, in_prev, in_c));
+     if (use_pre) {
+         VkImageCopy c = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {u.w, u.h, 1}};   // the snapshot's size, checked equal to the chain's (e) above: the crop is larger when the chain is fitted
+         vk.vkCmdCopyImage(cb, u.pre, VK_IMAGE_LAYOUT_GENERAL, in_c, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+@@ -604,19 +682,31 @@ static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t
+     int pa = (int)((count + 1) & 1), pc_ = (int)(count & 1), force = count >= 1 && F.in_pre[pa] != use_pre, dch = count >= 1 && F.in_mv[pa] != u.has_mv;
+     F.in_pre[pc_] = use_pre; F.in_mv[pc_] = u.has_mv;
+     vka_crumb_present(cb, CRP_STAGE, "frame generation input");
+-    if (warm) lsfg_chain_shared(F.chain, cb, count);
+-    vka_fgt_fg_mark(cb, k, 2);   // after the shared passes
+-    if (ng) lsfg_chain_generate(F.chain, cb, count, ng, in_order);
++    if (Z.enabled && ng) {
++        vka_barrier(cb);
++        unsigned cur = (unsigned)(count & 1), prev = cur ^ 1;
++        VkImage images[2 + LSFG_MAX_GENERATIONS] = {Z.input[prev]->img, in_c};
++        VkImageView views[2 + LSFG_MAX_GENERATIONS] = {Z.view[prev], Z.view[cur]};
++        for (size_t i = 0; i < ng; i++) { images[i + 2] = F.out[i]->img; views[i + 2] = F.out_view[i]; }
++        if (!zero_draw(cb, k, count + 1, images, views, (unsigned)ng)) { unavailable("%s", "ZeroFG interpolation failed"); ng = 0; }
++    } else if (hex) {
++        vka_barrier(cb);
++        lsfg_hex_input(cb, in_c);
++    } else if (!Z.enabled) {
++        if (warm) lsfg_chain_shared(F.chain, cb, count);
++        vka_fgt_fg_mark(cb, k, 2);   // after the shared passes
++        if (ng) lsfg_chain_generate(F.chain, cb, count, ng, in_order);
++    }
+     vka_crumb_present(cb, CRP_STAGE, "frame generation passes");
+     if (timed) T.write(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, T.qp, 2 * k + 1);
+     vka_barrier(cb);   // the outputs for the presents after this
+     // C's UI layer over the generated frames, and frame C again across a scene cut (DM_FG_CUT=repeat) or a change between pre-UI and post-UI input. Off: nothing recorded.
+     // Failed for the UI layer or a repeat: the generated frames are not shown (vka_fgpost.h; the chain's work is recorded, its outputs are not presented)
+-    if (fgpost_needs_post(ng, use_pre, cutg, force)) {
+-        int ok = vka_fgui_post(cb, k, lsfg_chain_input(F.chain, count + 1), lsfg_chain_input(F.chain, count), F.out_view, ng, e.width, e.height, &u, use_pre, force, dch, count);
++    if (!Z.enabled && !hex && fgpost_needs_post(ng, use_pre, cutg, force)) {
++        int ok = vka_fgui_post(cb, k, in_prev, in_c, F.out_view, ng, e.width, e.height, &u, use_pre, force, dch, count);
+         if (!fgpost_keep(ng, use_pre, cutg, force, ok)) { ng = 0; pace_issued(0); }   // (as a still picture: the pacer counts nothing generated)
+     }
+-    if (warm && F.probe_buf) {   // the still-picture check's probe, behind the barrier above (the shared passes wrote it)
++    if (!Z.enabled && !hex && warm && F.probe_buf) {   // the still-picture check's probe, behind the barrier above (the shared passes wrote it)
+         VkExtent2D pe; VkImage pimg = lsfg_chain_probe(F.chain, &pe);
+         VkBufferImageCopy pc = {(VkDeviceSize)k * F.probe_stride, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {pe.width, pe.height, 1}};
+         vk.vkCmdCopyImageToBuffer(cb, pimg, VK_IMAGE_LAYOUT_GENERAL, F.probe_buf, 1, &pc);
+@@ -644,12 +734,36 @@ static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t
+     pthread_mutex_lock(&V.qmu);
+     if (fence > V.tl_queued) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VRED("frame generation waited for fence %llu, %llu is the last handed to the queue: waits for that", (unsigned long long)fence, (unsigned long long)V.tl_queued); fence = V.tl_queued; }
+     VkResult r = vka_hung() ? VK_ERROR_DEVICE_LOST : vk.vkQueueSubmit(V.q, 1, &si, F.fr[k].fence); pthread_mutex_unlock(&V.qmu);
++    if (hex && !r) {
++        VkResult w;
++        do { w = vk.vkWaitForFences(V.dev, 1, &F.fr[k].fence, VK_TRUE, 100000000ull); }
++        while (w == VK_TIMEOUT && !vka_hung());
++        if (w != VK_SUCCESS || !lsfg_hex_run(ng != 0)) ng = 0;
++        else {
++            vk.vkResetCommandBuffer(cb, 0);
++            vk.vkBeginCommandBuffer(cb, &bi);
++            lsfg_hex_output(cb, F.out[0]->img);
++            vka_barrier(cb);
++            vk.vkEndCommandBuffer(cb);
++            VkSubmitInfo upload = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb};
++            vk.vkResetFences(V.dev, 1, &F.fr[k].fence);
++            pthread_mutex_lock(&V.qmu);
++            r = vk.vkQueueSubmit(V.q, 1, &upload, F.fr[k].fence);
++            pthread_mutex_unlock(&V.qmu);
++        }
++    }
+     if (r) { vk.vkDestroyFence(V.dev, F.fr[k].fence, NULL); VkFenceCreateInfo sfi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT}; vk.vkCreateFence(V.dev, &sfi, NULL, &F.fr[k].fence); vka_fgui_ndsr_unsent(k); vka_fgui_unpin(k); }   // (reset and never submitted: the slot's next wait would not end; nothing reads its snapshots)
+     F.fr[k].held = im;   // the window texture stays alive until this submission is done
+     if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("frame generation submission %d", r); ng = 0; F.fr[k].timed = 0; F.fr[k].probed = 0; }
+     { static int last, left; int d = VKA_ENV("DM_LSFG_DUMP", 0);   // (see fg_dump)
+       if (d != last) { last = d; left = d > 0 ? d : 0; }
+       if (left > 0 && ng) { left--; fg_dump(k, count, ng); } }
++    if (Z.enabled && (r || F.state < 0)) {
++        *out_period = 0;
++        if (r) unavailable("%s", "ZeroFG submission failed");
++        vka_fps_fg(-1, 1);
++        return 0;
++    }
+     for (size_t g = 0; g < ng; g++) gen[g] = F.out[g];
+     double interval = pace_interval() > 0 ? pace_interval() : period;
+     if (interval < period) interval = period;
+@@ -671,7 +785,11 @@ static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t
+         was_fb = fb; snprintf(last_idle, sizeof last_idle, "%s", idle);
+         // The status line (the in-game panel) and the overlay (Overlay.java looks for "not generating (display at "): the cap leaves no generated frame at this refresh
+         char why[96]; snprintf(why, sizeof why, "not generating (display at %.0f Hz): no refresh left for a generated frame", rns ? 1e9 / (double)rns : 0.0);
+-        { char b[340]; snprintf(b, sizeof b, "%s%s%s", fb ? fbt : "", fb ? "using LSFG, " : "", st2 == 1 ? "generating" : still ? "on, the picture is still: nothing to generate" : capped ? why : idle); reason("%s", b); }
++        char active[64];
++        if (Z.enabled) snprintf(active, sizeof active, "ZeroFG%s", Z.paced ? " + ZeroPacer" : "");
++        else if (hud_hold) snprintf(active, sizeof active, "NPU + BacterIA (%d%%)", flow);
++        else snprintf(active, sizeof active, "generating on %s (%d%%)", hex ? "NPU" : "GPU", flow);
++        { char b[340]; snprintf(b, sizeof b, "%s%s%s", fb && !Z.enabled ? fbt : "", fb && !Z.enabled ? "using LSFG, " : "", st2 == 1 ? active : still ? "on, the picture is still: nothing to generate" : capped ? why : idle); reason("%s", b); }
+         { static double last; if (st2 == 2 && still && tnow - last >= 10.0) { last = tnow; VLOG("frame generation: the picture is still (%u identical game frames): not generating until it changes (at most a line in 10 s)", F.still + 1); } }
+         static int ncap; if (st2 == 2 && capped && ncap++ < 4) VLOG("frame generation: not generating, the display runs at %.0f Hz: no refresh left for a generated frame (game frame period %.1f ms, measured %.1f ms)",
+                                                       rns ? 1e9 / (double)rns : 0.0, period * 1e3, pace_interval() * 1e3);
+@@ -681,7 +799,7 @@ static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t
+     vka_fps_fg(st2, (int)ng + 1);
+     return (int)ng;
+ }
+-static void lsfg_release(void) { if (F.chain) teardown(); }   // (the other engine picked)
++static void lsfg_release(void) { if (F.chain || Z.input[0]) teardown(); }   // (the other engine picked)
+ static int lsfg_failed(void) { return F.state < 0; }
+ #else
+ static void lsfg_unpin_done(void) {}
+@@ -924,7 +1042,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
+     }
+     // DM_FG_ENGINE=mv (or Native FG on a game with the fg_mv row): our own motion-vector generator (vka_fgmv.c) in LSFG's place, without the DLL; its self-test failing
+     // keeps LSFG where the build has LSFG (without it: "not in this build" below, frame generation off). The other engine's slots are drained first
+-    int mv = vka_fgmv_engine();
++    int mv = atomic_load(&g_zero) <= 0 && vka_fgmv_engine();
+     vka_fgmv_replay_poll();
+     if (mv) { lsfg_release(); return mv_frame(serial, crop, period, fence, format, gen, hold, out_period, game_t, acquire_wait, game_wait); }
+     mv_release(); vka_fgmv_teardown();
+diff --git a/dm/gfx/vk_android/vka_ovl.h b/dm/gfx/vk_android/vka_ovl.h
+index 9e9b2e6c1..2bf7a312a 100644
+--- a/dm/gfx/vk_android/vka_ovl.h
++++ b/dm/gfx/vk_android/vka_ovl.h
+@@ -7,7 +7,7 @@
+ #include <stdint.h>
+ 
+ enum { VKO_ROT90 = 2, VKO_ROT180 = 4, VKO_ROT270 = 8 };   // VkSurfaceTransformFlagBitsKHR's values; anything else is no turn
+-enum { VKO_TOP_LEFT = 0, VKO_TOP_RIGHT = 1, VKO_BOTTOM_LEFT = 2, VKO_BOTTOM_RIGHT = 3 };
++enum { VKO_TOP_LEFT = 0, VKO_TOP_RIGHT = 1, VKO_BOTTOM_LEFT = 2, VKO_BOTTOM_RIGHT = 3, VKO_TOP_CENTER = 4, VKO_BOTTOM_CENTER = 6 };
+ typedef struct { int x, y, w, h; float pc[6]; } vko_draw;   // the viewport (whole pixels of the swapchain image) and the push constants
+ 
+ // 1 = something to draw (o filled), 0 = an empty block or display. A block larger than the display is cut to it (its top-left part stays)
+@@ -15,7 +15,7 @@ static inline int vko_place(int pre, int W, int H, int ew, int eh, int corner, i
+     if (bw > ew) bw = ew;
+     if (bh > eh) bh = eh;
+     if (bw <= 0 || bh <= 0 || tw <= 0 || th <= 0) return 0;
+-    int dx = corner & 1 ? ew - bw : 0, dy = corner & 2 ? eh - bh : 0;   // the block on the display
++    int dx = corner & 4 ? (ew - bw) / 2 : corner & 1 ? ew - bw : 0, dy = corner & 2 ? eh - bh : 0;   // the block on the display
+     int a, b, c, d, e, f;   // the block's own (ul, vl) = (a px + b py + e, c px + d py + f) for the viewport's (px, py)
+     switch (pre) {
+     case VKO_ROT90:  o->x = W - (dy + bh); o->y = dx; o->w = bh; o->h = bw; a = 0; b = 1; e = 0; c = -1; d = 0; f = 1; break;
+diff --git a/dm/gfx/vk_android/vka_present.c b/dm/gfx/vk_android/vka_present.c
+index 06b83e942..348725d34 100644
+--- a/dm/gfx/vk_android/vka_present.c
++++ b/dm/gfx/vk_android/vka_present.c
+@@ -9,6 +9,12 @@
+ // hle_nvn.c's frame statistics read (mtl_presented_time)
+ #if defined(__ANDROID__)
+ #include "vka.h"
++#ifdef NX_LSFG
++#include "lsfg/zero.h"
++#else
++#define zero_shown(d, a, r) ((void)0)
++#define zero_deadline(index) 0
++#endif
+ #include <stdio.h>
+ #include "vk_android.h"
+ #include "../nvn/nvn_mtl.h"
+@@ -641,15 +647,18 @@ static void ovl_draw(VkCommandBuffer cb, unsigned k, uint32_t idx) {
+     }
+     if (!g_ovl.img) return;
+     int ew = (int)(rot_quarter(g_pre) ? g_ext.height : g_ext.width), eh = (int)(rot_quarter(g_pre) ? g_ext.width : g_ext.height);   // the display, as the user sees it
++    extern int peanuts_ovl_corner(int slot, int dflt) __attribute__((weak));
+     vko_draw d[OVL_SLOTS]; int nd = 0, x0 = INT32_MAX, y0 = INT32_MAX, x1 = 0, y1 = 0;
+-    for (int s = 0; s < OVL_SLOTS; s++)
+-        if (vko_place((int)g_pre, (int)g_ext.width, (int)g_ext.height, ew, eh, g_ocorner[s], g_ovl.w_[s], g_ovl.h_[s], (int)g_ovl.w, (int)g_ovl.h, g_ovl.y[s], &d[nd])) {
++    for (int s = 0; s < OVL_SLOTS; s++) {
++        int corner = peanuts_ovl_corner ? peanuts_ovl_corner(s, g_ocorner[s]) : g_ocorner[s];
++        if (vko_place((int)g_pre, (int)g_ext.width, (int)g_ext.height, ew, eh, corner, g_ovl.w_[s], g_ovl.h_[s], (int)g_ovl.w, (int)g_ovl.h, g_ovl.y[s], &d[nd])) {
+             if (d[nd].x < x0) x0 = d[nd].x;
+             if (d[nd].y < y0) y0 = d[nd].y;
+             if (d[nd].x + d[nd].w > x1) x1 = d[nd].x + d[nd].w;
+             if (d[nd].y + d[nd].h > y1) y1 = d[nd].y + d[nd].h;
+             nd++;
+         }
++    }
+     if (!nd) return;
+     vka_img_barrier(cb, g_simg[idx], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+     VkRenderingAttachmentInfo ca = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = g_sview[idx], .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+@@ -795,7 +804,7 @@ typedef struct {
+     tex_t t;
+     double period;
+     int crop[4], has_crop;
+-    uint64_t ticket, fence;
++    uint64_t ticket, fence, planned;
+     vka_img *src;          // generated image or owned guest Vulkan swapchain image
+     double hold;
+     int fit_w, fit_h;      // game frame's crop size for a generated image, zero uses the image's own size
+@@ -811,7 +820,11 @@ static void timing_poll(void) {
+     if (!V.display_timing || !g_swap || !vk.vkGetPastPresentationTimingGOOGLE) return;
+     VkPastPresentationTimingGOOGLE pt[16]; uint32_t n = 16;
+     if (vk.vkGetPastPresentationTimingGOOGLE(V.dev, g_swap, &n, pt) < 0) return;
+-    for (uint32_t i = 0; i < n; i++) { pres_note(pt[i].presentID, pt[i].actualPresentTime / 1e9); if (pt[i].actualPresentTime > g_vsync_ns) g_vsync_ns = pt[i].actualPresentTime; }
++    for (uint32_t i = 0; i < n; i++) {
++        pres_note(pt[i].presentID, pt[i].actualPresentTime / 1e9);
++        if (pt[i].actualPresentTime > g_vsync_ns) g_vsync_ns = pt[i].actualPresentTime;
++        zero_shown(pt[i].desiredPresentTime, pt[i].actualPresentTime, pt[i].presentID != 0);
++    }
+     // Every 300 game frames: from the moment a frame's last submission was handed to the queue to its first refresh on screen (the host's share of the input latency)
+     static double lat[300]; static int nl;
+     for (uint32_t i = 0; i < n; i++) {
+@@ -1131,7 +1144,9 @@ static int present_one(const pq_item *it) {
+         // and with their hold under 1.5 refreshes (4x at 25 fps: 10 ms) they went out untimed, two landed in one refresh and the compositor dropped one (on the Portal
+         // about 48 of 105 a second, mostly generated frames, so the screen showed little more than the game's own rate)
+         if (g_fg_on && g_refresh_ns && period < g_refresh_ns) period = g_refresh_ns;
+-        if (g_refresh_ns && (period > g_refresh_ns * 3 / 2 || g_fg_on)) {   // hold each image for its present period: the panel refreshes faster than the game presents
++        if (it->planned) {
++            want = it->planned;
++        } else if (g_refresh_ns && (period > g_refresh_ns * 3 / 2 || g_fg_on)) {   // hold each image for its present period: the panel refreshes faster than the game presents
+             // Each time chained on the one before (vka_fgtime.h vkft_next). A game frame's first image at most one hold from now (DM_LSFG_PACE_GAME, live, on), still a
+             // refresh after the image before: each time chained on the one before, a chain running ahead of the clock was never pulled back, and every image of every later
+             // frame waited that much longer. (Timing it from when the GPU will have made the images, learned from the shown times, fed on itself: a late present thread
+@@ -1318,11 +1333,12 @@ static void *present_main(void *arg) {
+             gi.src = gen[g];
+             gi.fit_w = it.has_crop && it.crop[2] > 0 && it.crop[3] > 0 ? it.crop[2] : (int)it.t.d.width;
+             gi.fit_h = it.has_crop && it.crop[2] > 0 && it.crop[3] > 0 ? it.crop[3] : (int)it.t.d.height;
+-            gi.has_crop = 0; gi.ticket = 0; gi.fence = gen_fence; gi.hold = hold; gi.first = !g;
++            gi.has_crop = 0; gi.ticket = 0; gi.fence = gen_fence; gi.hold = hold; gi.first = !g; gi.planned = zero_deadline((unsigned)g);
+             vka_fps_note(present_one(&gi), 1);
+         }
+         it.first = !ng;
+         it.hold = ng ? hold : game_period;
++        it.planned = g_fg_on ? zero_deadline((unsigned)ng) : 0;
+         int shown = present_one(&it);
+ #ifdef NX_LINUX
+         if (shown) { g_hold.game = 1; if (g_hold.up && nx_linux_hold_over()) hold_free(); }
+diff --git a/dm/gfx/vk_android/vka_pso.c b/dm/gfx/vk_android/vka_pso.c
+index a6206abb8..70d3a7bfd 100644
+--- a/dm/gfx/vk_android/vka_pso.c
++++ b/dm/gfx/vk_android/vka_pso.c
+@@ -110,7 +110,7 @@ static int layout_slow(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout
+         if (!s || (st == 5) != (compute != 0)) continue;
+         for (unsigned i = 0; i < s->e->bind_count; i++) {
+             const dmsh_vk_bind *b = &s->b[i];
+-            if (b->set != DMSH_VK_SET_DRAW || b->kind == DMSH_VK_KIND_TEX_POOL || b->kind == DMSH_VK_KIND_SAMP_POOL) continue;
++            if (b->set != DMSH_VK_SET_DRAW || b->kind == DMSH_VK_KIND_TEX_POOL || b->kind == DMSH_VK_KIND_SAMP_POOL || b->kind == DMSH_VK_KIND_IMG_POOL || b->kind == DMSH_VK_KIND_TBUF_POOL) continue;
+             if (k.n == MAXB) { VRED_ONCE("more than %d set-0 bindings in one pipeline", MAXB); return 0; }
+             k.b[k.n].binding = b->binding; k.b[k.n].desc = b->desc; k.b[k.n].count = b->count ? b->count : 1; k.b[k.n].stages = (uint16_t)stage_bit(s->e->stage);
+             ndesc += k.b[k.n].count; k.n++;
+diff --git a/dm/gfx/vk_android/vka_shader.c b/dm/gfx/vk_android/vka_shader.c
+index 5bc6f9cf3..06d3ae3ff 100644
+--- a/dm/gfx/vk_android/vka_shader.c
++++ b/dm/gfx/vk_android/vka_shader.c
+@@ -13,6 +13,11 @@
+ #include "../nvn/dmsh_chain_vk.h"
+ #include "game_profile.h"
+ #include "vka_spvpatch.h"
++#include "vka_er_spv.h"
++#include "vka_er_stride.h"
++#include "vka_er_840.h"
++#include "vka_er_foliage.h"
++#include "vka_er_haze.h"
+ #include "vka_layerreq.h"
+ #include "plat/plat.h"
+ #include <stdio.h>
+@@ -547,6 +552,24 @@ int vka_depth_copy_module(const vka_shlib *lib, const dmsh_vk_entry *e) {
+            b[1].binding == 257 && b[1].kind == DMSH_VK_KIND_TEX && b[1].desc == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+ }
+ 
++static void er_fs_patch(const dmsh_vk_entry *e, uint32_t **w, size_t *nb) {
++    if (!e || e->stage != DMSH_VK_STAGE_FS || strcmp(DM_GAME_ID, "0400F5802371E000")) return;
++    int haze = e->key == ER_HAZE_KEY;
++    if (!haze && !er_foliage_key(e->key)) return;
++    int turnip_adreno = V.driver_id == VK_DRIVER_ID_MESA_TURNIP &&
++        (strstr(V.props.deviceName, "Adreno (TM) 740") || strstr(V.props.deviceName, "Adreno (TM) 830") || strstr(V.props.deviceName, "Adreno (TM) 840"));
++    if (!(haze ? VKA_ENV("DM_ER_HAZE", turnip_adreno) : VKA_ENV("DM_ER_FOLIAGE", turnip_adreno))) return;
++    size_t n = 0;
++    uint32_t *out = haze ? er_haze_spv(*w, *nb / 4, &n) : er_foliage_spv(*w, *nb / 4, &n);
++    if (!out) {
++        VLOG("ER: unrecognized %s module %016llx, kept original", haze ? "fog" : "foliage", (unsigned long long)e->key);
++        return;
++    }
++    free(*w);
++    *w = out;
++    *nb = n * 4;
++    VLOG("ER: applied %s patch to %016llx", haze ? "fog haze" : "foliage mask", (unsigned long long)e->key);
++}
+ static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nb, char *err, size_t errn) {
+     if (vka_depth_copy_module(L, e)) {
+         static const uint32_t code[] =
+@@ -612,7 +635,23 @@ static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dms
+             free(w); w = fixed; *nb = on * 4;
+         }
+     }
+-    if (w && e && e->stage == DMSH_VK_STAGE_FS) kill_demote(e->key, &w, nb);   // early discards ahead of implicit derivatives made demotions, in every module of a pixel shader
++    if (w && e && e->stage == DMSH_VK_STAGE_FS) {
++        er_fs_patch(e, &w, nb);
++        kill_demote(e->key, &w, nb);   // early discards ahead of implicit derivatives made demotions, in every module of a pixel shader
++    }
++    if (w && e && e->stage == DMSH_VK_STAGE_TES && e->key == UINT64_C(0x1f71b2416f8ef09a) &&
++        !strcmp(DM_GAME_ID, "0400F5802371E000") && VKA_ENV("DM_ER_OCEAN", 1)) {
++        if (*nb == 6368 * sizeof *w && er840_tag(w, 6368) == UINT64_C(0x5afea07756f238eb) &&
++            w[6316] == 0x0003003e && w[6317] == 2631 && w[6318] == 2618) {
++            w[6318] = 1072;
++            VLOG("ER ocean: neutralized forward surface clip plane");
++        }
++    }
++    if (w && e && !strcmp(DM_GAME_ID, "0400F5802371E000") && VKA_ENV("DM_ER_SHADER_MATH", 1) &&
++        (e->stage == DMSH_VK_STAGE_VS || e->stage == DMSH_VK_STAGE_FS)) {
++        er_spv_stride(w, *nb / 4);
++        er_spv_components(w, *nb / 4);
++    }
+     if (w && e && vka_tbuf_mask(e, vka_shlib_binds(L, e))) {   // texel buffers read past the elements their views start early by, in every module of the shader (vka_tbuf.c vka_tbuf_view)
+         size_t on = 0; char e2[160] = ""; uint32_t *o = NULL;
+         if (vka_spv_tbuf_skip(w, *nb / 4, VKA_TB_SKIP_BINDING(e->stage), &o, &on, e2, sizeof e2) < 0) {
+diff --git a/dm/gfx/vk_android/vka_tex.c b/dm/gfx/vk_android/vka_tex.c
+index b2cc0d24e..209e5fedb 100644
+--- a/dm/gfx/vk_android/vka_tex.c
++++ b/dm/gfx/vk_android/vka_tex.c
+@@ -3342,7 +3342,7 @@ static samp_par *g_sreg; static int g_nsreg;
+ static int *g_sdirty; static int g_nsd, g_sdcap;
+ static uint8_t *g_sdflag;
+ static VkDescriptorSetLayout g_dsl; static VkDescriptorPool g_dpool; static VkDescriptorSet g_set;
+-static uint32_t g_ntex_slots, g_nsamp_slots, g_nimg_slots;
++static uint32_t g_ntex_slots, g_nsamp_slots, g_nimg_slots, g_ntbuf_slots;
+ typedef struct { samp_par p; VkSampler s[3]; } samp_ent; static samp_ent *g_samp; static int g_nsamp;
+ static VkSampler (*g_sres)[3]; static int g_nsres;   // the sampler of each registered ID, found once per registration (sampler_of searches every distinct sampler)
+ static VkImageView g_null_view;
+@@ -3497,14 +3497,24 @@ static void bindless_init(void) {
+     // (hle_nvn.c dpool_add), and the registrations take 4 pools of 4096 (mtl_reg_samp). Fire Emblem: Three Houses: a 3,856-entry scene pool and a 4,096-entry UI pool
+     // overflowed a 4096-entry table at ID 4352. DM_VK_SAMP_SLOTS=4096: the one-pool table, for comparison
+     g_nsamp_slots = MIN((uint32_t)VKA_ENV("DM_VK_SAMP_SLOTS", 4096 * 4), HEAD(MIN(p12.maxDescriptorSetUpdateAfterBindSamplers, p12.maxPerStageDescriptorUpdateAfterBindSamplers)));
+-    g_nimg_slots = MIN(1u << 16, HEAD(MIN(p12.maxDescriptorSetUpdateAfterBindStorageImages, p12.maxPerStageDescriptorUpdateAfterBindStorageImages)));
++    uint32_t stor_cap = HEAD(MIN(p12.maxDescriptorSetUpdateAfterBindStorageImages, p12.maxPerStageDescriptorUpdateAfterBindStorageImages));
++    if (V.uab_img && V.uab_tbuf) {
++        g_nimg_slots = MIN(1u << 16, stor_cap / 2);
++        g_ntbuf_slots = MIN(1u << 16, stor_cap / 2);
++    } else if (V.uab_img) {
++        g_nimg_slots = MIN(1u << 16, stor_cap);
++        g_ntbuf_slots = 0;
++    } else {
++        g_nimg_slots = 0;
++        g_ntbuf_slots = 0;
++    }
+ #undef HEAD
+ #undef MIN
+     VkDescriptorSetLayoutBinding b[4] = {{0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, g_ntex_slots, VK_SHADER_STAGE_ALL, NULL}, {1, VK_DESCRIPTOR_TYPE_SAMPLER, g_nsamp_slots, VK_SHADER_STAGE_ALL, NULL},
+-                                         {2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, g_nimg_slots, VK_SHADER_STAGE_ALL, NULL}};
+-    VkDescriptorBindingFlags bf = VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT, bfs[4] = {bf, bf, bf, 0};
+-    VkDescriptorPoolSize ps[4] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, g_ntex_slots}, {VK_DESCRIPTOR_TYPE_SAMPLER, g_nsamp_slots}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, g_nimg_slots}};
+-    uint32_t nb = g_nimg_slots ? 3 : 2;
++                                         {2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, g_nimg_slots, VK_SHADER_STAGE_ALL, NULL}, {3, VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, g_ntbuf_slots, VK_SHADER_STAGE_ALL, NULL}};
++    VkDescriptorBindingFlags bf = VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT, bfs[4] = {bf, bf, bf, bf};
++    VkDescriptorPoolSize ps[4] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, g_ntex_slots}, {VK_DESCRIPTOR_TYPE_SAMPLER, g_nsamp_slots}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, g_nimg_slots}, {VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, g_ntbuf_slots}};
++    uint32_t nb = g_nimg_slots ? (g_ntbuf_slots ? 4 : 3) : 2;
+     int pfb = pfb_avail();   // (the pool reads' bitmap has a set of its own, made with it: "Texture pool reads")
+     VkDescriptorSetLayoutBindingFlagsCreateInfo bfi = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO, .bindingCount = nb, .pBindingFlags = bfs};
+     VkDescriptorSetLayoutCreateInfo li = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .pNext = &bfi, .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT, .bindingCount = nb, .pBindings = b};
+@@ -3512,8 +3522,8 @@ static void bindless_init(void) {
+     VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorSetCount = 1, .pSetLayouts = &g_dsl};
+     VkResult r;
+     if ((r = vk.vkCreateDescriptorSetLayout(V.dev, &li, NULL, &g_dsl)) || (r = vk.vkCreateDescriptorPool(V.dev, &pi, NULL, &g_dpool)) || ((ai.descriptorPool = g_dpool), (r = vk.vkAllocateDescriptorSets(V.dev, &ai, &g_set)))) {
+-        VRED("bindless set (%u textures, %u samplers, %u images): %d", g_ntex_slots, g_nsamp_slots, g_nimg_slots, r); g_set = VK_NULL_HANDLE; return; }
+-    VLOG("bindless tables: %u textures, %u samplers, %u images (update after bind)%s", g_ntex_slots, g_nsamp_slots, g_nimg_slots, pfb ? "; the pool reads' bitmap in a set of its own" : "");
++        VRED("bindless set (%u textures, %u samplers, %u images, %u texel buffers): %d", g_ntex_slots, g_nsamp_slots, g_nimg_slots, g_ntbuf_slots, r); g_set = VK_NULL_HANDLE; return; }
++    VLOG("bindless tables: %u textures, %u samplers, %u images, %u texel buffers (update after bind)%s", g_ntex_slots, g_nsamp_slots, g_nimg_slots, g_ntbuf_slots, pfb ? "; the pool reads' bitmap in a set of its own" : "");
+ }
+ VkDescriptorSet vka_bindless_set(void) { return g_set; }
+ VkDescriptorSetLayout vka_bindless_layout(void) { return g_dsl; }
+@@ -3808,7 +3818,7 @@ static void write_tex(int id, VkCommandBuffer cb, uint64_t fence, VkWriteDescrip
+     // Ocarina of Time 6,000 images and 3.1-3.6 GiB of them in Link's house instead of 1,400 and 1.6 GiB, up to 4.5 GiB on a roam, and Android's low-memory killer closed it
+     // (docs/reference/rendering.md "Textures read only through the pool were never made", issue #97). Open: make such a texture at its first read through the pool
+     // A slot the GPU read through the pool while it held the null view (PFB_WANT, "Texture pool reads") is made here as a first use: the image the read asked for
+-    int want = g_pfb_st && (g_pfb_st[id] & PFB_WANT), eager = want || VKA_ENV("DM_VK_EAGER_TEX", 0);
++    int want = g_pfb_st && (g_pfb_st[id] & PFB_WANT), eager = want || e->img || VKA_ENV("DM_VK_EAGER_TEX", 0);
+     if (want) g_pfb_st[id] &= (uint8_t)~PFB_WANT;
+     vka_img *im;
+     if (eager) {
+@@ -3855,12 +3865,12 @@ static void write_tex(int id, VkCommandBuffer cb, uint64_t fence, VkWriteDescrip
+ // type, format and range: what write_tex writes at a submission's start), written only when it changes (a first image, an image made again); a binding's own view goes
+ // only into that draw's descriptors. g_sv: the view each slot was last written with and its image's serial (under g_tmu; a view handle may be reused once its image is
+ // gone, a serial never is). DM_VK_POOL_SLOT_BIND=1 (live) writes the binding's view as before
+-static vkps g_sv[3];   // bindings 0 (sampled) and 2 (images) (vka_poolslot.h)
++static vkps g_sv[4];   // bindings 0 (sampled), 2 (images), and 3 (storage texel buffers) (vka_poolslot.h)
+ static uint64_t g_slot_bindw;   // slots written with a binding's own view (DM_VK_POOL_SLOT_BIND=1)
+-void vka_tex_slot_counts(uint64_t *writes, uint64_t *changes) { pthread_mutex_lock(&g_tmu); *writes = g_sv[0].writes + g_sv[2].writes; *changes = g_sv[0].changes + g_sv[2].changes; pthread_mutex_unlock(&g_tmu); }
++void vka_tex_slot_counts(uint64_t *writes, uint64_t *changes) { pthread_mutex_lock(&g_tmu); *writes = g_sv[0].writes + g_sv[2].writes + g_sv[3].writes; *changes = g_sv[0].changes + g_sv[2].changes + g_sv[3].changes; pthread_mutex_unlock(&g_tmu); }
+ // Slot id of binding b will hold v: 1 = write it (another view than it holds, or not known yet), 0 = it holds v already. why: 1 a binding, 2 a submission's start
+ static int slot_put_locked(int b, int id, VkImageView v, uint64_t serial, int why) {
+-    if (b < 0 || b > 2 || id <= 0 || !v) return v != VK_NULL_HANDLE;
++    if (b < 0 || b > 3 || id <= 0 || !v) return v != VK_NULL_HANDLE;
+     const void *old = NULL;
+     if (!vkps_put(&g_sv[b], (uint32_t)id, (const void *)v, serial, &old)) return 0;
+     if (old) vka_qtrace(QT_SLOT, (uint64_t)why, 0, (uint64_t)(uintptr_t)old, (uint32_t)b, (uint32_t)id, 0, 0, (const volatile void *)v);
+@@ -4081,6 +4091,11 @@ static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage,
+     // The pool table's slot: the texture's own view ("What each slot of the pool tables holds"), written only when it changes
+     VkImageView sv = VK_NULL_HANDLE; int bind_view = VKA_ENV("DM_VK_POOL_SLOT_BIND", 0) != 0;
+     if (g_set && vw && !force && id > 0 && id < (int)(e0.img ? g_nimg_slots : g_ntex_slots)) sv = bind_view ? vw : treg_dead(id, &e0) ? VK_NULL_HANDLE : view_of(&e0, im, -1, 0, VK_FORMAT_UNDEFINED);
++    // Also mirror storage-capable non-buffer images into set-1 binding 2 so bindless IMG_POOL shaders can access textures registered via RegisterTexture.
++    VkImageView sv_img = VK_NULL_HANDLE;
++    if (g_set && !e0.img && g_nimg_slots && (im->usage & VK_IMAGE_USAGE_STORAGE_BIT) && id > 0 && id < (int)g_nimg_slots && !treg_dead(id, &e0)) {
++        sv_img = view_of(&e0, im, -1, 1, VK_FORMAT_UNDEFINED);
++    }
+     pthread_mutex_lock(&g_tmu);
+     // Resolve the actual view after format reinterpretation and fallback.
+     if (nearest && vw && !storage)
+@@ -4090,15 +4105,26 @@ static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage,
+                 break;
+             }
+     int put = sv && slot_put_locked(e0.img ? 2 : 0, id, sv, im->serial, 1);
++    int put_img = sv_img && slot_put_locked(2, id, sv_img, im->serial, 1);
+     if (put && !e0.img && g_pfb_st && sv != g_null_view) g_pfb_st[id] &= (uint8_t)~PFB_NULL;
+     if (bind_view && sv) g_slot_bindw++;
+     release_view_locked(im);
+     pthread_mutex_unlock(&g_tmu);
+-    if (put) {
+-        VkDescriptorImageInfo di = {VK_NULL_HANDLE, sv, VK_IMAGE_LAYOUT_GENERAL};
+-        VkWriteDescriptorSet wr = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_set, .dstBinding = e0.img ? 2 : 0, .dstArrayElement = (uint32_t)id, .descriptorCount = 1,
+-                                   .descriptorType = e0.img ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .pImageInfo = &di};
+-        vk.vkUpdateDescriptorSets(V.dev, 1, &wr, 0, NULL);
++    if (put || put_img) {
++        VkDescriptorImageInfo di[2]; VkWriteDescriptorSet wr[2]; uint32_t nw = 0;
++        if (put) {
++            di[nw] = (VkDescriptorImageInfo){VK_NULL_HANDLE, sv, VK_IMAGE_LAYOUT_GENERAL};
++            wr[nw] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_set, .dstBinding = e0.img ? 2 : 0, .dstArrayElement = (uint32_t)id, .descriptorCount = 1,
++                                            .descriptorType = e0.img ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .pImageInfo = &di[nw]};
++            nw++;
++        }
++        if (put_img) {
++            di[nw] = (VkDescriptorImageInfo){VK_NULL_HANDLE, sv_img, VK_IMAGE_LAYOUT_GENERAL};
++            wr[nw] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_set, .dstBinding = 2, .dstArrayElement = (uint32_t)id, .descriptorCount = 1,
++                                            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .pImageInfo = &di[nw]};
++            nw++;
++        }
++        vk.vkUpdateDescriptorSets(V.dev, nw, wr, 0, NULL);
+     }
+     return vw;
+ unbound:
+@@ -4534,9 +4560,28 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {
+     }
+     nvn_pool_use(0);   // (write_tex takes it again for each ID, after letting g_tmu go: never twice on one thread)
+     if (!g_set) { g_ntd = g_nsd = 0; if (g_tdflag) memset(g_tdflag, 0, 1 << 20); if (g_sdflag) memset(g_sdflag, 0, 4096 * 4); pthread_mutex_unlock(&g_tmu); return; }
+-    enum { BATCH = 64 }; VkWriteDescriptorSet w[BATCH]; VkDescriptorImageInfo ii[BATCH]; int nw = 0;
++    enum { BATCH = 64 }; VkWriteDescriptorSet w[BATCH]; VkDescriptorImageInfo ii[BATCH]; VkBufferView bv[BATCH]; int nw = 0;
+     for (int k = 0; k < g_ntd; k++) {
+         int id = g_tdirty[k]; g_tdflag[id] = 0;
++        if (vka_tex_id_is_buffer(id)) {
++            const treg_ent *te = treg_lookup(id);
++            if (g_ntbuf_slots && id > 0 && id < (int)g_ntbuf_slots && te->t.serial && !treg_dead(id, te)) {
++                int fmt_id = te->has_v && te->v.set_format ? te->v.format : te->t.d.format;
++                uint64_t ser = te->t.serial;
++                vka_fmt tf; int want = 1;
++                if (vka_fmt_of(fmt_id, &tf)) want = tf.kind == 2 ? 2 : tf.bpb == 4 ? 1 : tf.kind;
++                pthread_mutex_unlock(&g_tmu);
++                VkBufferView tbv = vka_tbuf_view(id, 1, want, 0, 0, 0, NULL);
++                pthread_mutex_lock(&g_tmu);
++                if (tbv && slot_put_locked(DMSH_VK_POOL_TBUF_BINDING, id, (VkImageView)(uintptr_t)tbv, ser, 2)) {
++                    bv[nw] = tbv;
++                    w[nw] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_set, .dstBinding = DMSH_VK_POOL_TBUF_BINDING, .dstArrayElement = (uint32_t)id, .descriptorCount = 1,
++                                                   .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, .pTexelBufferView = &bv[nw]};
++                    if (++nw == BATCH) { vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL); nw = 0; }
++                }
++            }
++            continue;
++        }
+         if (id >= (int)(treg_lookup(id)->img ? g_nimg_slots : g_ntex_slots)) { VRED_ONCE("texture ID %d beyond the table", id); continue; }
+         uint64_t ser = 0; write_tex(id, cb, fence, &w[nw], &ii[nw], &ser);
+         if (w[nw].pImageInfo->imageView && slot_put_locked((int)w[nw].dstBinding, id, w[nw].pImageInfo->imageView, ser, 2)) nw++;   // (a slot that holds that view already: not written again)
+diff --git a/dm/host/hle_cheats.c b/dm/host/hle_cheats.c
+index 8747da6b3..45d85ea82 100644
+--- a/dm/host/hle_cheats.c
++++ b/dm/host/hle_cheats.c
+@@ -180,6 +180,7 @@ static void alias_setup(void) {
+ 
+ // The cheats list, the toggles and one VM pass at a time
+ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
++#include "../peanuts/peanuts_cheats.h"   // code cheats on Android, written with the game's threads stopped (its bodies: peanuts_cheats.inc, at the end)
+ 
+ // ---------- the dry run (dm_cheat_preview): what a cheat would write, nothing written ----------
+ 
+@@ -505,6 +506,7 @@ static int mem_read(uint64_t addr, uint64_t len, uint64_t *out) {
+     if (w.kind == WH_HEAP) { if (dm_guest_heap_read(addr, &v, len)) return -1; }
+     else if (w.kind == WH_GUEST) { if (guest_page_read(addr, &v, len)) return -1; }
+     else memcpy(&v, (void *)(uintptr_t)addr, len);
++    if (PN_CODE && w.kind == WH_MAIN) pn_code_read(addr, len, &v);   // the words this pass queued for main's code read as written
+     *out = v;
+     return 0;
+ }
+@@ -560,7 +562,7 @@ static int changed_hit(uint64_t off, uint64_t len) {
+ //     signed code, which can never be made writable
+ // Data is written through the alias too when there is one, else directly (those pages are read + write). The checks
+ // run in a dry run too (main_write_check, before the description), so the preview says the write would stop the cheat
+-static uint64_t main_rx_end(void) { static long pg; if (!pg) pg = getpagesize(); return (g_main_mod->text_end + pg - 1) & ~(uint64_t)(pg - 1); }
++static uint64_t main_rx_end(void) { static long pg; if (!pg) pg = getpagesize(); if (pg < 0x4000) pg = 0x4000; return (g_main_mod->text_end + pg - 1) & ~(uint64_t)(pg - 1); }
+ static int main_write_check(cheat_t *c, uint64_t addr, uint64_t len) {
+     module_t *m = g_main_mod; uint64_t off = addr - (uint64_t)(uintptr_t)m->base;
+     if (off + len > m->key_page_off) {
+@@ -568,7 +570,7 @@ static int main_write_check(cheat_t *c, uint64_t addr, uint64_t len) {
+         return -1;
+     }
+     if (off < main_rx_end()) {   // the text, to its last page as the loader sealed it
+-        if (!g_alias) {
++        if (!g_alias && !PN_CODE) {   // on Android the write goes through peanuts_cheats.inc (no alias there)
+             cheat_kill(c, "%s", PLAT_IOS ? "code writes are not possible on the iPhone (the app's signed code pages)" : "code write without the writable alias of main");
+             return -1;
+         }
+@@ -656,7 +658,9 @@ static void cheat_write(cheat_t *c, uint64_t addr, uint64_t len, uint64_t val) {
+                                  w.kind == WH_MAIN ? "main NSO" : w.kind == WH_HEAP ? "heap" : w.kind == WH_MODULE ? w.mod->name : "guest page");
+     int bad = 0;
+     switch (w.kind) {
+-        case WH_MAIN: main_write_pages(addr, len, &val); break;
++        case WH_MAIN:
++            if (PN_CODE && !g_alias && addr - (uint64_t)(uintptr_t)g_main_mod->base < main_rx_end()) { pn_code_write(c, addr, len, val); break; }   // main's code on Android: compared, then written in the pass's stop
++            main_write_pages(addr, len, &val); break;
+         // The heap write happens under the memory lock (dm_guest_heap_write), so a concurrent SetHeapSize cannot shrink it
+         // out from under the copy; it only refuses if the span shrank since the check a moment ago: a failed access as ever
+         case WH_HEAP: bad = dm_guest_heap_write(addr, &val, len) != 0; break;
+@@ -1013,6 +1017,7 @@ static void cheats_pass(void) {
+     int fired = 0, ran = 0;
+     g_held = dm_cheats_keys();
+     memset(g_reg, 0, sizeof g_reg); memset(g_saved, 0, sizeof g_saved);   // the reference's once-per-pass ResetState (the loop tops: per cheat, in vm_run)
++    if (PN_CODE) pn_pass_begin();   // code words of cheats that stopped running go back (peanuts_cheats.inc)
+     for (int half = 0; half < 2; half++) for (int i = 0; i < g_ncheat; i++) {
+         cheat_t *c = &g_cheat[i];
+         if (!pass_runs(c, half)) continue;
+@@ -1021,6 +1026,7 @@ static void cheats_pass(void) {
+         note_settle(c);
+         if ((c->once || c->restore_once) && half) { c->on = 0; c->restore_once = 0; fired = 1; }
+     }
++    if (PN_CODE) pn_pass_end();   // the code words this pass changed, written in one stop of the game's threads
+     if (ran) g_keyold = g_held;
+     if (fired) states_save();   // the file writes themselves leave on the files queue: the presenting thread never waits for the disk
+     pthread_mutex_unlock(&g_lock);
+@@ -1742,6 +1748,7 @@ static void sources_scan(void) {
+ // (Re)load: choose the file, note the other builds, parse, read the meta file and the values, link pairs, restore the
+ // states, build the report. Called at init and from "Reload cheats" (safe mode and the master switch stay as they are)
+ static void load_all(void) {
++    if (PN_CODE) pn_load_before();   // the code words' owners follow the cheats to the new file by key (peanuts_cheats.inc)
+     g_ncheat = 0; g_ncand = 0; g_nothers = 0; g_path[0] = 0; g_nskip = 0; g_have_meta = 0;
+     g_junk = g_junk_line = g_glued = 0; g_carried[0] = 0; g_version[0] = 0; g_meta_src[0] = 0;
+     memset(g_static, 0, sizeof g_static);   // the reference clears its static registers when it loads cheats
+@@ -1790,14 +1797,15 @@ static void load_all(void) {
+     // The writable alias of main is mapped once a cheat file is actually picked, not at init merely because DM_ROOT is
+     // set: a run without cheats would otherwise always map a second image of main and log a line for it. At init the
+     // pick happens before the guest starts; a later "Reload cheats" retries only when no alias mapped the first time
+-    if (g_main_mod && !g_alias) {
++    if (PN_CODE && g_main_mod && !g_alias) { static int said; if (!said++) LOG("cheats: main's code is written with the game's threads stopped (no alias of main on Android: dm/peanuts/peanuts_cheats.inc)"); }
++    else if (g_main_mod && !g_alias) {
+         alias_setup();
+         if (g_alias) LOG("cheats: writable alias of main mapped");
+         else if (PLAT_IOS) LOG("cheats: the iPhone's code pages are signed: cheats write data only");
+         else if (PLAT_ANDROID) LOG("cheats: no writable alias of main on Android yet (plat_mem_alias, android/PORTING.md): cheats write data only");
+         else LOG("[RED] cheats: no writable alias of main (mach_vm_remap failed): cheats write data only");
+     }
+-    if (g_alias) changed_load();   // which text words a code write must leave alone (only where code can be written at all)
++    if (g_alias || PN_CODE) changed_load();   // which text words a code write must leave alone (only where code can be written at all)
+     parse_file(g_path);
+     meta_load(g_path);
+     pairs_link();
+@@ -2116,3 +2124,5 @@ const char *dm_cheats_skipped_why(int i) { return i >= 0 && i < g_nskip ? g_skip
+ int dm_cheats_nsources(void) { return g_nsrc; }
+ 
+ const char *dm_cheats_source(int i) { return i >= 0 && i < g_nsrc ? g_src[i] : ""; }
++
++#include "../peanuts/peanuts_cheats.inc"   // code cheats on Android (peanuts_cheats.h), the launcher's status and reload of the cheats
+diff --git a/dm/host/hle_thread.c b/dm/host/hle_thread.c
+index 1ebe88aa6..a7a8349e4 100644
+--- a/dm/host/hle_thread.c
++++ b/dm/host/hle_thread.c
+@@ -88,6 +88,8 @@ typedef struct thr {
+     // when stopped in guest code the signal handler saves it into ctx_*; pcv lets the requester wait for "stopped", the paused thread wait for "resume",
+     // and concurrent activity/context callers wait out an in-flight pause
+     _Atomic int pause_req; int paused, act_busy, act_waiters;
++    int world;                 // this pause_req was set by dm_guest_stop_all (code cheats / stop-all), not SetThreadActivity; under G
++    uint64_t nat_sp;           // stack address on entry into outermost native HLE wait (dm_thread_native_wait); under G
+     uint64_t *_Atomic svc_regs; uint64_t svc_pc, svc_x18;   // svc_x18: the guest's x18 at SVC entry (its thread slot; the gate frame holds the Apple platform register)
+     // SVC exit without G: bit 0 = inside an SVC, bit 1 = a pause was requested. The exit clears bit 0 with one compare-and-swap when bit 1 is clear, and takes G only otherwise;
+     // the requester sets bit 1 and treats the thread as stopped only if bit 0 was set, so a thread it counts as stopped in an SVC cannot leave the SVC without G (svc_regs stays valid for GetThreadContext3)
+@@ -170,7 +172,7 @@ void dm_thread_mark_host(void) { thr_t *t = pthread_getspecific(g_keythr); if (t
+ // Holding G. wake() clears wkind before the pthread resumes; it must already count as runnable in that window, even if Mach still reports WAITING / STOPPED.
+ // Explicit host GPU work and contended native codec locks do not occupy a guest core. Ordinary host dispatch delays and HLE calls do, until a guest wait / sleep / exit or a service request (dm_thread_service_request) says otherwise.
+ static int thr_runnable(const thr_t *t) {
+-    return !t->wkind && !t->sleeping && !t->native_wait && !t->pause_req && !(t->host_work && *t->host_work);
++    return !t->wkind && !t->sleeping && !t->native_wait && !(t->pause_req && !t->world) && !(t->host_work && *t->host_work);
+ }
+ // Holding G. Whether t was made runnable for self's current handoff (by self, or by a thread that was) and has not blocked since
+ static int thr_in_handoff(const thr_t *t, const thr_t *self) {
+@@ -232,9 +234,10 @@ void dm_thread_native_wait(int entering) {
+     thr_t *t = pthread_getspecific(g_keythr);
+     if (!t) return;
+     if (entering && dm_core_excl_held && dm_core_excl_release) dm_core_excl_release();
++    uint64_t cur_sp = (uint64_t)(uintptr_t)&t;
+     pthread_mutex_lock(&G);
+-    if (entering) { if (!t->native_wait++) t->gnat_t0 = now_ns(); hand_leave(t); }
+-    else { if (!t->native_wait) die("unbalanced native HLE wait"); if (!--t->native_wait) t->gnat_ns += now_ns() - t->gnat_t0; }
++    if (entering) { if (!t->native_wait++) { t->gnat_t0 = now_ns(); t->nat_sp = cur_sp; } hand_leave(t); }
++    else { if (!t->native_wait) die("unbalanced native HLE wait"); if (!--t->native_wait) { t->gnat_ns += now_ns() - t->gnat_t0; t->nat_sp = 0; } }
+     pthread_mutex_unlock(&G);
+ }
+ 
+@@ -541,6 +544,71 @@ static void pause_install(void) {
+     sigemptyset(&sa.sa_mask);
+     sigaction(SIGUSR2, &sa, NULL);
+ }
++// Stop every guest thread briefly (for safe Android code-cheat writes in peanuts_cheats.inc).
++// Built on the SetThreadActivity SIGUSR2 pause path above. Holds G and g_world_mu on 0 until dm_guest_resume_all().
++static pthread_mutex_t g_world_mu = PTHREAD_MUTEX_INITIALIZER;
++static void world_release(void) {
++    for (thr_t *t = g_all; t; t = t->all) if (t->world) {
++        t->world = 0; if (!t->ctx_ok) t->paused = 0;
++        atomic_store(&t->pause_req, 0); atomic_fetch_and(&t->svc_state, ~2);
++        pthread_cond_broadcast(&t->pcv);
++    }
++}
++int dm_guest_stop_all(uint64_t timeout_ns) {
++    thr_t *me = pthread_getspecific(g_keythr);
++    uint64_t t0 = now_ns();
++    while (pthread_mutex_trylock(&g_world_mu)) {
++        if (now_ns() - t0 >= timeout_ns) return -2;
++        struct timespec ts = {0, 100000}; nanosleep(&ts, 0);
++    }
++    pthread_mutex_lock(&G);
++    for (;;) {
++        int pending = 0;
++        for (thr_t *t = g_all; t; t = t->all) {
++            if (t == me || !t->started || t->exited || t->host_owned) continue;
++            if (!t->world && !atomic_load(&t->pause_req)) {
++                t->world = 1; atomic_store(&t->pause_req, 1);
++                t->paused = (atomic_fetch_or(&t->svc_state, 2) & 1) != 0 || t->ctx_ok;
++            }
++            if (!t->paused && !t->native_wait) { pending++; pthread_kill(t->pt, SIGUSR2); }
++        }
++        if (!pending) return 0;   // G and g_world_mu remain held until dm_guest_resume_all
++        if (now_ns() - t0 >= timeout_ns) break;
++        pthread_mutex_unlock(&G);
++        { struct timespec ts = {0, 100000}; nanosleep(&ts, 0); }
++        pthread_mutex_lock(&G);
++    }
++    world_release();
++    pthread_mutex_unlock(&G); pthread_mutex_unlock(&g_world_mu);
++    return -1;
++}
++void dm_guest_resume_all(void) { world_release(); pthread_mutex_unlock(&G); pthread_mutex_unlock(&g_world_mu); }
++static int in_range(uint64_t v, uint64_t lo, uint64_t hi) { return v >= lo && v < hi; }
++static int stack_in_range(uint64_t sp, uint64_t top, uint64_t lo, uint64_t hi) {
++    sp &= ~7ull;
++    uint64_t end = top > sp && top - sp <= (8ull << 20) ? top : sp + (1ull << 20), buf[512];
++    for (uint64_t p = sp; p < end; ) {
++        size_t n = 4096 - (size_t)(p & 4095); if (n > end - p) n = (size_t)(end - p);
++        if (plat_mem_read(p, buf, n)) break;
++        for (size_t i = 0; i + 8 <= n; i += 8) if (in_range(buf[i / 8], lo, hi)) return 1;
++        p += n;
++    }
++    return 0;
++}
++int dm_guest_stopped_in(uint64_t lo, uint64_t hi) {
++    thr_t *me = pthread_getspecific(g_keythr); int n = 0;
++    for (thr_t *t = g_all; t; t = t->all) {
++        if (t == me || !t->started || t->exited || t->host_owned) continue;
++        const uint64_t *r = atomic_load(&t->svc_regs); int hit = 0; uint64_t sp = 0;
++        if (r) { hit = in_range(t->svc_pc, lo, hi); for (int i = 0; i < 31 && !hit; i++) hit = in_range(r[i], lo, hi); sp = r[99]; }
++        else if (t->ctx_ok) { hit = in_range(t->ctx_pc, lo, hi) || in_range(t->ctx_lr, lo, hi) || in_range(t->ctx_fp, lo, hi); for (int i = 0; i < 29 && !hit; i++) hit = in_range(t->ctx_x[i], lo, hi); sp = t->ctx_sp; }
++        else if (t->native_wait && t->nat_sp) { sp = t->nat_sp > 1024 ? t->nat_sp - 1024 : t->nat_sp; }
++        else hit = 1;
++        if (!hit && sp) hit = stack_in_range(sp, t->stack_top, lo, hi);
++        n += hit;
++    }
++    return n;
++}
+ // Horizon svc::ThreadContext (arm64, 0x320 bytes)
+ typedef struct { uint64_t r[29], fp, lr, sp, pc; uint32_t pstate, pad; __uint128_t v[32]; uint32_t fpcr, fpsr; uint64_t tpidr; } hz_ctx_t;
+ _Static_assert(sizeof(hz_ctx_t) == 0x320, "ThreadContext");
+@@ -1333,8 +1401,9 @@ static int svc_thread_impl(int num, uint64_t *regs) {
+             act_wait(t);
+             if (!t->started || t->exited) r = R_BAD_STATE;
+             else if (act == 1) {
+-                if (atomic_load(&t->pause_req)) r = R_BAD_STATE;
++                if (atomic_load(&t->pause_req) && !t->world) r = R_BAD_STATE;
+                 else {
++                    t->world = 0;
+                     atomic_store(&t->pause_req, 1);
+                     int st = atomic_fetch_or(&t->svc_state, 2);
+                     if (st & 1) t->paused = 1;
+diff --git a/dm/host/loader.c b/dm/host/loader.c
+index a3c6190ec..9fb7e7c92 100644
+--- a/dm/host/loader.c
++++ b/dm/host/loader.c
+@@ -1034,8 +1034,63 @@ static int render_cfg_row(const char *build) {
+     for (int i = 0; i < DM_GAME_NRENDER_CFG; i++) if (rows[i].build[0] && !strcmp(rows[i].build, build)) return 1;
+     return 0;
+ }
++// Melina cutscene skip guard for ELDEN RING 1.0.1 (from 0xm3trix/elden-native 246ad865).
++// The object at [x9+0x50] can already be freed during skip; take the existing clean exit before [x8+8].
++static void elden_cutscene_guard(module_t *m) {
++    const size_t start = 0x2be5a9c, done = 0x2be84f0;
++    static const uint32_t original[] = {
++        0x52998609, 0xf9475908, 0x3940402a, 0xaa0103f3, 0xf9400108,
++        0x8b090108, 0xf9400115, 0x394042a9, 0x7100013f, 0x7a401944,
++        0x54015160, 0xf9403269, 0xb4015129, 0xf943b519, 0xaa0003f4,
++        0xf90277ff, 0xf9402928, 0xf90273ff, 0xf942a816, 0xf940067c, 0xf9400509
++    };
++    static const struct { uint32_t offset, before, after; } pair[] = {
++        {0x2bf29f4, 0x37002e28, 0x37002e28},
++        {0x2bf29f8, 0xa951a708, 0xa951a708},
++        {0x2bf2a00, 0x9004d6d5, 0xf9402908},
++        {0x2bf2a04, 0x9004d6d6, 0xf9402934},
++        {0x2bf2a08, 0x9004d6d7, 0xb4002d88},
++        {0x2bf2a0c, 0x9004d6d8, 0xb4002d74},
++        {0x2bf2a10, 0x9004d6da, 0x9004d6da},
++        {0x2bf2a18, 0xf9402908, 0x9004d6d5},
++        {0x2bf2a1c, 0xf9402934, 0x9004d6d7},
++        {0x2bf2a28, 0xf9400509, 0xf9400509},
++        {0x2bf2a70, 0xf94232c5, 0xf94232a5},
++        {0x2bf2a78, 0xf9428b07, 0xf9428aa7},
++        {0x2bf2a90, 0xf9400688, 0xf9400688},
++        {0x2bf2ad8, 0xf94232c5, 0xf94232a5},
++        {0x2bf2ae0, 0xf9428b07, 0xf9428aa7},
++        {0x2bf2af0, 0xa94adbf8, 0xa94adbf8},
++        {0x2bf2fb8, 0xf9406f08, 0xf9406f08},
++    };
++    if (strcmp(m->build_id, "ae47a0f46afa8322153bc8541855a908") ||
++        m->text_end < 0x2bf2fbc || m->file_image_len < 0x2bf2fbc) return;
++    for (size_t i = 0; i < sizeof pair / sizeof pair[0]; ++i) {
++        if (*(uint32_t *)(m->base + pair[i].offset) != pair[i].before) {
++            LOG("ER cutscene: unexpected pair instructions, skipping guards");
++            return;
++        }
++    }
++    uint32_t *p = (uint32_t *)(m->base + start);
++    if (memcmp(p, original, sizeof original) ||
++        *(uint32_t *)(m->base + done) != 0x911c43ff) {
++        LOG("ER cutscene: unexpected instructions, skipping guard");
++        return;
++    }
++    memcpy(p, original + 1, 16 * sizeof *p);
++    p[4]  = 0x91403108;
++    p[5]  = 0xf9461915;
++    p[9]  = original[10] + 0x20;
++    p[11] = original[12] + 0x20;
++    p[12] = 0xf949cd19;
++    p[16] = 0xb4000008u | (uint32_t)((done - (start + 16 * 4)) / 4 << 5);
++    for (size_t i = 0; i < sizeof pair / sizeof pair[0]; ++i)
++        *(uint32_t *)(m->base + pair[i].offset) = pair[i].after;
++    LOG("ER cutscene: single and paired object guards active");
++}
+ static int wtab_takes_size(const char *build);
+ static void window_apply(module_t *m) {
++    if (!strcmp(m->name, "main") && !m->nro) elden_cutscene_guard(m);
+     if (strcmp(m->name, "main") || m->nro || render_cfg_row(m->build_id)) return;
+     const char *e = getenv("DM_WINDOW_SIZE");
+ #ifdef DM_GAME_CATALOG
+diff --git a/dm/peanuts/fox_peanuts_hooks.c b/dm/peanuts/fox_peanuts_hooks.c
+index 621ad6e65..1fdade50c 100644
+--- a/dm/peanuts/fox_peanuts_hooks.c
++++ b/dm/peanuts/fox_peanuts_hooks.c
+@@ -1,8 +1,10 @@
+-// FoxStream bridge for Peanuts Group 1 host modules (peanuts_audiosync.c / peanuts_gpufloor.c).
++// FoxStream bridge for Peanuts host modules (audiosync, frametime ring buffer, live Vulkan overlay graph).
+ // Called once per presented game frame from dm/gfx/vk_android/vka_present.c.
+ #include <stdint.h>
+ #include <time.h>
+ #include "peanuts_audiosync.h"
++#include "peanuts_frametime.h"
++#include "peanuts_graph.h"
+ 
+ __attribute__((weak)) int nvn_game_fps(void);
+ __attribute__((weak)) int nxhost_fps_limit_get(void);
+@@ -15,4 +17,6 @@ void fox_peanuts_tick(void) {
+     int lim = nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0;
+     if (gfps <= 0) gfps = 60;
+     pn_as_frame(now, (lim > 0 && lim < gfps) ? lim : gfps);
++    pn_ft_push(now);
++    pn_graph_frame();
+ }
+diff --git a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs
+index db82582b6..82892ad91 100644
+--- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs
++++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs
+@@ -623,7 +623,7 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+             return OperationResult.Invalid;
+         }
+ 
+-        private static void MarkNonUniform(CodeGenContext context, SpvInstruction inst)
++        private static void MarkNonUniform(CodeGenContext context, SpvInstruction inst, bool isTexelBuffer = false)
+         {
+             if (context.HostCapabilities.SupportsShaderNonUniformIndexing)
+             {
+@@ -635,6 +635,11 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+                     context.AddCapability(Capability.StorageImageArrayNonUniformIndexing);
+                 }
+ 
++                if (isTexelBuffer)
++                {
++                    context.AddCapability(Capability.StorageTexelBufferArrayNonUniformIndexing);
++                }
++
+                 context.Decorate(inst, Decoration.NonUniform);
+                 context.WasNonUniformAccessDeclared = true;
+             }
+@@ -741,23 +746,24 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+             {
+                 throw new NotSupportedException("Metal 64-bit image atomics support a max or min with no result on 2D/2D-array/3D images only.");
+             }
+-            if (bounded && (declaration.IsIndexed ||
++            if (bounded && (
+                 (texOp.Type != SamplerType.TextureBuffer && texOp.Type != SamplerType.Texture2D &&
+                  texOp.Type != (SamplerType.Texture2D | SamplerType.Array) && texOp.Type != SamplerType.Texture3D) ||
+                 (texOp.Format != TextureFormat.R32Uint && texOp.Format != TextureFormat.R32Sint && !wide)))
+             {
+-                throw new NotSupportedException("Metal image atomics support non-indexed 32-bit buffer/2D/2D-array/3D images only.");
++                throw new NotSupportedException("Metal image atomics support 32-bit buffer/2D/2D-array/3D images only.");
+             }
+ 
+             SpvInstruction resultType = context.GetType(componentType);
+             SpvInstruction imagePointerType = context.TypePointer(StorageClass.Image, resultType);
++            bool isTexelBuffer = (texOp.Type & SamplerType.Mask) == SamplerType.TextureBuffer;
+ 
+             if (declaration.IsIndexed)
+             {
+                 SpvInstruction textureIndex = Src(AggregateType.S32);
+ 
+-                image = context.AccessChain(imagePointerType, image, textureIndex);
+-                MarkNonUniform(context, image);
++                image = context.AccessChain(declaration.ImagePointerType, image, textureIndex);
++                MarkNonUniform(context, image, isTexelBuffer);
+             }
+ 
+             int coordsCount = texOp.Type.Dimensions;
+@@ -800,6 +806,10 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+                 SpvInstruction compareType = pCount == 1 ? boolType : context.TypeVector(boolType, pCount);
+                 SpvInstruction coords = context.Bitcast(coordType, pCoords);
+                 SpvInstruction loaded = context.Load(declaration.ImageType, image);
++                if (declaration.IsIndexed)
++                {
++                    MarkNonUniform(context, loaded, isTexelBuffer);
++                }
+                 SpvInstruction extent = context.ImageQuerySize(coordType, loaded);
+                 SpvInstruction inside = context.ULessThan(compareType, coords, extent);
+                 if (pCount != 1)
+@@ -887,19 +897,20 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+             ImageDeclaration declaration = context.Images[texOp.GetTextureSetAndBinding()];
+             SpvInstruction image = declaration.Image;
+             bool isIndexed = declaration.IsIndexed;
++            bool isTexelBuffer = (texOp.Type & SamplerType.Mask) == SamplerType.TextureBuffer;
+ 
+             if (isIndexed)
+             {
+                 SpvInstruction textureIndex = Src(AggregateType.S32);
+ 
+                 image = context.AccessChain(declaration.ImagePointerType, image, textureIndex);
+-                MarkNonUniform(context, image);
++                MarkNonUniform(context, image, isTexelBuffer);
+             }
+ 
+             image = context.Load(declaration.ImageType, image);
+             if (isIndexed)
+             {
+-                MarkNonUniform(context, image);
++                MarkNonUniform(context, image, isTexelBuffer);
+             }
+ 
+             int coordsCount = texOp.Type.Dimensions;
+@@ -950,19 +961,20 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
+             ImageDeclaration declaration = context.Images[texOp.GetTextureSetAndBinding()];
+             SpvInstruction image = declaration.Image;
+             bool isIndexed = declaration.IsIndexed;
++            bool isTexelBuffer = (texOp.Type & SamplerType.Mask) == SamplerType.TextureBuffer;
+ 
+             if (isIndexed)
+             {
+                 SpvInstruction textureIndex = Src(AggregateType.S32);
+ 
+                 image = context.AccessChain(declaration.ImagePointerType, image, textureIndex);
+-                MarkNonUniform(context, image);
++                MarkNonUniform(context, image, isTexelBuffer);
+             }
+ 
+             image = context.Load(declaration.ImageType, image);
+             if (isIndexed)
+             {
+-                MarkNonUniform(context, image);
++                MarkNonUniform(context, image, isTexelBuffer);
+             }
+ 
+             int coordsCount = texOp.Type.Dimensions;
+diff --git a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereMem.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereMem.cs
+index fbd59fc0d..299fd4237 100644
+--- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereMem.cs
++++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpereMem.cs
+@@ -63,8 +63,10 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             x(0x370, InstName.Txq, ATxq, InstProps.Tex);
+             x(0xf6f, InstName.Txq, ATxq, InstProps.Tex);
+             x(0xb97, InstName.Suld, ASurface, N);
++            x(0xf97, InstName.Suld, ASurface, N);
+             x(0xb99, InstName.Suld, ASurface, N);
+             x(0xb9b, InstName.Sust, ASurface, N, writesRd: false);
++            x(0xf9b, InstName.Sust, ASurface, N, writesRd: false);
+             x(0xb9d, InstName.Sust, ASurface, N, writesRd: false);
+             x(0x593, InstName.Suatom, ASuatom, N);
+             x(0x595, InstName.Suatom, ASuatomCas, N);
+@@ -730,36 +732,40 @@ namespace Ryujinx.Graphics.Shader.Instructions
+         }
+ 
+         // SULD Rd, [Ra] (0xb97 formatted with a channel mask at 72..76, 0xb99 binary with a size at 73..76) and SUST [Ra], Rb (0xb9b, 0xb9d): the handle as
+-        // a texture's (40..59), the dimension at 61..64 (1D, 1D buffer, 1D array, 2D, 2D array, 3D: Maxwell's SuDim). 0x998..0x99e: the same with the handle in Rc
++        // a texture's (40..59), the dimension at 61..64 (1D, 1D buffer, 1D array, 2D, 2D array, 3D: Maxwell's SuDim). 0x998..0x99e use Rc.
++        // 0xf97 / 0xf9b are the formatted load / store with a uniform handle at 40..46 (e.g. Stellar Blade / The Witcher 3).
+         public static void ASurface(EmitterContext context)
+         {
+             AmpereOp x = new(context.CurrOp);
+-            (int handle, int cbufSlot, bool bindless) = ASurfaceHandle(context, x);
+-            bool formatted = x.Opcode is 0xb97 or 0xb9b or 0x998 or 0x99c;
+             SuDim dim = (SuDim)x.Bits(61, 64);
++            bool uniformHandle = x.Opcode is 0xf97 or 0xf9b;
++            (int handle, int cbufSlot, bool bindless) = uniformHandle ? (0, TextureOperation.DefaultCbufSlot, true) : ASurfaceHandle(context, x);
++            int handleRegister = uniformHandle ? x.Bits(40, 46) : x.Rc;
++            RegisterType handleType = uniformHandle ? RegisterType.Uniform : RegisterType.Gpr;
++            bool formatted = uniformHandle || x.Opcode is 0xb97 or 0xb9b or 0x998 or 0x99c;
+             SuSize size = formatted ? 0 : (SuSize)x.Bits(73, 76);
+             SuRgba mask = formatted ? (SuRgba)x.Bits(72, 76) : 0;
+ 
+-            if (x.Opcode is 0xb97 or 0xb99 or 0x998 or 0x99a)
++            if (x.Opcode is 0xb97 or 0xb99 or 0x998 or 0x99a or 0xf97)
+             {
+-                EmitSuld(context, CacheOpLd.Ca, dim, size, handle, mask, x.Ra, x.Rd, x.Rc, formatted, false, bindless, cbufSlot);
++                EmitSuld(context, CacheOpLd.Ca, dim, size, handle, mask, x.Ra, x.Rd, handleRegister, formatted, false, bindless, cbufSlot, handleType);
+             }
+             else
+             {
+-                EmitSust(context, CacheOpSt.Wb, dim, size, handle, mask, x.Ra, x.Rb, x.Rc, formatted, false, bindless, cbufSlot);
++                EmitSust(context, CacheOpSt.Wb, dim, size, handle, mask, x.Ra, x.Rb, handleRegister, formatted, false, bindless, cbufSlot, handleType: handleType);
+             }
+         }
+ 
+-        // SURED carries memory order at 77..80 and eviction priority at 84..86.
+-        // Accept those variants like SUATOM. Reject byte addressing, predicate
+-        // destinations, reserved bits and unsupported sizes before lowering.
++        // SURED carries SM80+ memory scope/order at 77..80 and eviction priority at 84..86.
++        // Signed and unsigned 32-bit reductions go through EmitSured; supported U64 min/max take the wide path.
+         public static void ASured(EmitterContext context)
+         {
+             AmpereOp x = new(context.CurrOp);
+-            int size = x.Bits(73, 76);   // 0 U32, 2 U64 (SuatomSize)
++            SuatomSize size = (SuatomSize)x.Bits(73, 76);
+ 
+             if (x.Bits(59, 61) != 0 || (x.Opcode != 0x3a0 && x.Bits(64, 72) != 0) || x.Bit(72) || x.Bit(76) ||
+-                x.Bits(81, 84) != 0 || x.Bits(90, 96) != 0 || (size != 0 && size != (int)SuatomSize.U64))
++                x.Bits(81, 84) != 0 || x.Bits(90, 96) != 0 ||
++                size is not (SuatomSize.U32 or SuatomSize.S32 or SuatomSize.U64))
+             {
+                 throw AFail(context, $"SURED form {x.Bits(64, 96):x8}");
+             }
+@@ -768,13 +774,13 @@ namespace Ryujinx.Graphics.Shader.Instructions
+ 
+             // U64 (PRAGMATA's visibility buffer, SURED.D.2D.MAX.U64: depth << 32 | primitive id, 336 compute shaders): a 64-bit max / min with no result, which EmitSuatom writes as Metal's
+             // 64-bit texture atomics (it refuses every other 64-bit form). The value is the pair Rb (low word), Rb + 1. After uncraftablexd's PRAGMATA bring-up (PR #1801)
+-            if (size == (int)SuatomSize.U64)
++            if (size == SuatomSize.U64)
+             {
+                 EmitSuatom(context, (SuDim)x.Bits(61, 64), 0, (SuatomOp)x.Bits(87, 90), SuatomSize.U64, handle, x.Ra, x.Rb, x.Rc, RegisterConsts.RegisterZeroIndex, false, isBindless: bindless, compareAndSwap: false, cbufSlot: cbufSlot);
+                 return;
+             }
+ 
+-            EmitSured(context, (SuDim)x.Bits(61, 64), 0, (RedOp)x.Bits(87, 90), SuatomSize.U32, handle, x.Ra, x.Rb, x.Rc, false, isBindless: bindless, cbufSlot: cbufSlot);
++            EmitSured(context, (SuDim)x.Bits(61, 64), 0, (RedOp)x.Bits(87, 90), size, handle, x.Ra, x.Rb, x.Rc, false, isBindless: bindless, cbufSlot: cbufSlot);
+         }
+ 
+         // SUATOM Rd, [Ra], Rb (0x593): an atomic on an image through a handle, laid out as SUST's (handle 40..59, dimension 61..64) and as ATOMG's (operation
+diff --git a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitSurface.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitSurface.cs
+index abd496629..f241b5e41 100644
+--- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitSurface.cs
++++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitSurface.cs
+@@ -217,7 +217,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             bool wide = metalAtomics && size == SuatomSize.U64;
+             if (wide &&
+                 (compareAndSwap || hasPredicateResult || dest != RegisterConsts.RegisterZeroIndex || atomicOp is not (SuatomOp.Max or SuatomOp.Min) ||
+-                 isBindless || (dimensions != SuDim._2d && dimensions != SuDim._2dArray && dimensions != SuDim._3d)))
++                 (dimensions != SuDim._2d && dimensions != SuDim._2dArray && dimensions != SuDim._3d)))
+             {
+                 throw new NotSupportedException($"Metal 64-bit image atomics: only a 2D / 2D-array / 3D U64 max or min with no result ({atomicOp}, {dimensions}).");
+             }
+@@ -357,7 +357,8 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             bool useComponents,
+             bool byteAddress,
+             bool isBindless,
+-            int cbufSlot = TextureOperation.DefaultCbufSlot)
++            int cbufSlot = TextureOperation.DefaultCbufSlot,
++            RegisterType handleType = RegisterType.Gpr)
+         {
+             if (context.TranslatorContext.RayTracingProgram != null)
+                 throw new InvalidOperationException("RT surface loads require a separately defined typed image-load contract.");
+@@ -388,7 +389,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
+ 
+             if (isBindless)
+             {
+-                sourcesList.Add(context.Copy(Register(srcC, RegisterType.Gpr)));
++                sourcesList.Add(context.Copy(Register(srcC, handleType)));
+             }
+ 
+             int coordsCount = type.Dimensions;
+@@ -649,7 +650,8 @@ namespace Ryujinx.Graphics.Shader.Instructions
+             bool byteAddress,
+             bool isBindless,
+             int cbufSlot = TextureOperation.DefaultCbufSlot,
+-            TextureFormat? forcedFormat = null)
++            TextureFormat? forcedFormat = null,
++            RegisterType handleType = RegisterType.Gpr)
+         {
+             if (context.TranslatorContext.RayTracingProgram != null && !forcedFormat.HasValue)
+             {
+@@ -657,7 +659,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
+                     throw new InvalidOperationException("RT surface stores support only bound, formatted R/RG/RGBA operations.");
+                 RayTracingSurfaces.EmitFormattedStore(context, imm, cbufSlot, format =>
+                     EmitSust(context, cacheOp, dimensions, size, imm, componentMask, srcA, srcB, srcC,
+-                        useComponents, byteAddress, isBindless, cbufSlot, format));
++                        useComponents, byteAddress, isBindless, cbufSlot, format, handleType));
+                 return;
+             }
+             SamplerType type = ConvertSamplerType(dimensions);
+@@ -694,7 +696,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
+ 
+             if (isBindless)
+             {
+-                sourcesList.Add(context.Copy(Register(srcC, RegisterType.Gpr)));
++                sourcesList.Add(context.Copy(Register(srcC, handleType)));
+             }
+ 
+             int coordsCount = type.Dimensions;
+diff --git a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/BindlessElimination.cs b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/BindlessElimination.cs
+index dfea6c754..96729c23b 100644
+--- a/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/BindlessElimination.cs
++++ b/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Translation/Optimizations/BindlessElimination.cs
+@@ -53,7 +53,24 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
+                 bool converted = table == TableHandle.Set && TryConvertBindless(block, resourceManager, gpuAccessor, texOp);
+                 if (!converted && texOp.Inst == Instruction.ImageAtomic && texOp.Flags.HasFlag(TextureFlags.AtomicMetal))
+                 {
+-                    throw new NotSupportedException("Metal image atomics require a statically resolved image handle.");
++                    // Dynamic 32-bit atomics use the same descriptor IDs as the other image operations. Preserve the instruction's signed type, if known.
++                    // With a descriptor-sized operation the format comes from the runtime descriptor. A sign-independent operation can use an unsigned view.
++                    if (texOp.Format == TextureFormat.Unknown)
++                    {
++                        if ((texOp.Flags & TextureFlags.AtomicMask) is TextureFlags.Minimum or TextureFlags.Maximum)
++                        {
++                            throw new NotSupportedException("Metal image min/max requires known descriptor signedness.");
++                        }
++
++                        texOp.Format = TextureFormat.R32Uint;
++                    }
++
++                    if (!GenerateBindlessAccess(block, resourceManager, gpuAccessor, texOp, node))
++                    {
++                        throw new NotSupportedException("Metal image atomics require a statically resolved image handle.");
++                    }
++
++                    continue;
+                 }
+ 
+                 if (!converted &&
+@@ -385,9 +402,9 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
+ 
+             Operand bindlessHandle = texOp.GetSource(0);
+ 
+-            // nxnative: a sampled texture other than a buffer texture is indexed in the game's whole texture and sampler pools (the replay binds them by ID: dmsh_build.py pool_arrays,
+-            // nvn_mtl.m pool_gpu), so its arrays take the pool lengths. Buffer textures and images keep arrays of NvnSlotArrayLength, which the replay binds slot by slot (tex_dyn_slots)
+-            bool pooled = !texOp.Inst.IsImage() && (texOp.Type & SamplerType.Mask) != SamplerType.TextureBuffer;
++            // FoxStream: sampled textures (non-buffer) index the texture/sampler pools, and any dynamic image (2D, 2D-array, 3D or buffer image, including atomics)
++            // indexes the Vulkan set-1 storage image / storage texel buffer pool by its NVN texture ID.
++            bool pooled = texOp.Inst.IsImage() || (texOp.Type & SamplerType.Mask) != SamplerType.TextureBuffer;
+ 
+             // nxnative: a pooled read takes its handle from any source. Its texture ID indexes the pool as the GPU's does, so where the handle comes from does not matter; a handle the
+             // shader computes (RE Engine: a heap index from game memory or a uniform buffer, clamped to its range and ORed with a sampler ID) was deleted and read 0 before.
+@@ -404,7 +421,8 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
+             block.Operations.AddBefore(node, new Operation(Instruction.BitwiseAnd, textureHandle, bindlessHandle, OperandHelper.Const(0xfffff)));
+             block.Operations.AddBefore(node, new Operation(Instruction.ShiftRightU32, samplerHandle, bindlessHandle, OperandHelper.Const(20)));
+ 
+-            int texturePoolLength = pooled ? Math.Max(BindlessToArray.MinimumArrayLength, gpuAccessor.QueryTextureArrayLengthFromPool()) : NvnSlotArrayLength;
++            int rawPoolLength = gpuAccessor.QueryTextureArrayLengthFromPool();
++            int texturePoolLength = pooled ? Math.Max(BindlessToArray.MinimumArrayLength, texOp.Inst.IsImage() ? Math.Min(0x10000, rawPoolLength) : rawPoolLength) : NvnSlotArrayLength;
+ 
+             block.Operations.AddBefore(node, new Operation(Instruction.MinimumU32, textureIndex, textureHandle, OperandHelper.Const(texturePoolLength - 1)));
+ 
+diff --git a/docs/env_switches.tsv b/docs/env_switches.tsv
+index ff4efdf9a..3b2e4b7a6 100644
+--- a/docs/env_switches.tsv
++++ b/docs/env_switches.tsv
+@@ -1036,3 +1036,12 @@ DM_XV_FILE	path	File where the attachment validity ledger keeps the keys it disa
+ DM_YAZ0_NATIVE	diagnostic	`0` runs the Python Yaz0 decoder for verification. The on-device packer uses the bundled C decoder by default.
+ DM_YIELD_BACKOFF	switch	`0` turns off the yield back-off; `=<cap µs>[:<start µs>]` sets its sleep cap and the run of yields after which it starts (default 250:2000); invalid values use the full default
+ DM_ZBIC_LIB	path	`=<library>` the ZBIC decoder libzbicdec (`dm/third_party/zstd-zbic`) that `dm/tools/nso.py` loads through ctypes for the segments of system 22.0.0+ modules, in place of `libzbicdec.so` on Android and of the zbic package elsewhere; one that does not load is an Error (the tests set it to a build of their own)
++DM_ER_FOLIAGE	switch	`1` permutes ELDEN RING foliage dithering samples per 2x2 cell on Adreno Turnip to break up vertical columns (`vka_er_foliage.h`)
++DM_ER_HAZE	switch	`1` applies a soft density limit to ELDEN RING fog composite shader `0xf985710a48af7e9e` (`vka_er_haze.h`)
++DM_ER_OCEAN	switch	`1` neutralizes ELDEN RING forward ocean surface clip plane on domain shader `0x1f71b2416f8ef09a`
++DM_ER_SHADER_MATH	switch	`1` enables ELDEN RING SPIR-V stride and uniform vec4 component simplifications (`vka_er_stride.h`, `vka_er_spv.h`)
++DM_LSFG_BACTERIA	switch	`1` enables BacterIA HUD protection when running LSFG on the Snapdragon Hexagon NPU (`lsfg_hex.c`)
++DM_LSFG_DSP_DIR	path	Directory holding `libthorflow_skel.so` and cached parameter blobs for Snapdragon Hexagon NPU LSFG (`lsfg_hex.c`)
++DM_LSFG_HEXAGON	switch	`1` allows LSFG 2x fixed-rate performance offload to Snapdragon Hexagon HVX DSP when `DM_LSFG_DSP_DIR` is set (`lsfg_hex.c`)
++DM_ZEROFG	switch	`1` selects the built-in open-source ZeroFG 1.3.0 Vulkan 1.3 frame generator without requiring `Lossless.dll` (`lsfg/zero.cpp`)
++DM_ZEROPACER	switch	`1` enables ZeroPacer display-timing scheduling with ZeroFG (`lsfg/zero.cpp`, default 1)
+diff --git a/scripts/foxstream_sync.py b/scripts/foxstream_sync.py
+index 9d34c745c..9d4a08c1a 100644
+--- a/scripts/foxstream_sync.py
++++ b/scripts/foxstream_sync.py
+@@ -1164,11 +1164,13 @@ def patch_shader_chain_sources() -> None:
+ # Peanuts Core Group 1 Integration (Items 1, 2, 3, 4 — pulled from tuandoan2812/peanuts_custom)
+ # ---------------------------------------------------------------------------
+ FOX_PEANUTS_HOOKS_C = """\
+-// FoxStream bridge for Peanuts Group 1 host modules (peanuts_audiosync.c / peanuts_gpufloor.c).
++// FoxStream bridge for Peanuts host modules (audiosync, frametime ring buffer, live Vulkan overlay graph).
+ // Called once per presented game frame from dm/gfx/vk_android/vka_present.c.
+ #include <stdint.h>
+ #include <time.h>
+ #include "peanuts_audiosync.h"
++#include "peanuts_frametime.h"
++#include "peanuts_graph.h"
+ 
+ __attribute__((weak)) int nvn_game_fps(void);
+ __attribute__((weak)) int nxhost_fps_limit_get(void);
+@@ -1181,6 +1183,8 @@ void fox_peanuts_tick(void) {
+     int lim = nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0;
+     if (gfps <= 0) gfps = 60;
+     pn_as_frame(now, (lim > 0 && lim < gfps) ? lim : gfps);
++    pn_ft_push(now);
++    pn_graph_frame();
+ }
+ """
+ 
+diff --git a/scripts/fox_shader_audit.py b/scripts/fox_shader_audit.py
+new file mode 100644
+--- /dev/null
++++ b/scripts/fox_shader_audit.py
+@@ -0,0 +1,143 @@
++#!/usr/bin/env python3
++"""FoxStream Shader & Runtime Log Auditor (Layer 3 / Layer 4 diagnostic tool).
++
++Inspects a Vulkan shader build output (`_vk_build.json`, `index.json`, `dmsh_vk.lib`)
++and/or an Android device run log (`<tid>-*.log`) to report:
++  - Shader translation pass rate and grouped failure causes
++  - Bindless pool usage (`tex_pool`, `img_pool`, `tbuf_pool`) and SPIR-V capabilities
++  - Device `[RED]` lines, missing shader dispatches, and Vulkan driver / frame-gen state
++  - Optional full `spirv-val --target-env vulkan1.3` verification via `vk_android_build.py --check`
++"""
++from __future__ import annotations
++
++import argparse
++import collections
++import json
++import os
++import re
++import shutil
++import subprocess
++import sys
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parent.parent
++
++
++def norm_err(err: str) -> str:
++    return re.sub(r'\b[0-9a-f]{16}\b|%\d+|\d+', '#', (err or '').strip())
++
++
++def audit_build(lib_dir: Path, check_spirv: bool = False) -> int:
++    build_json = lib_dir / '_vk_build.json'
++    index_json = lib_dir / 'index.json'
++    vk_lib = lib_dir / 'dmsh_vk.lib'
++    rc = 0
++
++    if build_json.is_file():
++        rows = json.loads(build_json.read_text(encoding='utf-8'))
++        total = len(rows)
++        ok = [r for r in rows if r.get('st') == 'ok']
++        bad = [r for r in rows if r.get('st') != 'ok']
++        pct = (100.0 * len(ok) / total) if total else 0.0
++        print(f'=== FoxStream Shader Audit: {lib_dir} ===')
++        print(f'Translated: {len(ok):,} / {total:,} ({pct:.2f}%), Failed: {len(bad):,}')
++        if bad:
++            by_st = collections.Counter(r.get('st', '?') for r in bad)
++            print('Failure stages:', ', '.join(f'{k}={v}' for k, v in by_st.most_common()))
++            grouped = collections.Counter((r.get('st', '?'), norm_err(r.get('err', ''))) for r in bad)
++            examples = {}
++            for r in bad:
++                key = (r.get('st', '?'), norm_err(r.get('err', '')))
++                examples.setdefault(key, (r.get('key', '?'), r.get('err', '')))
++            print('Top failure causes:')
++            for (st, _), cnt in grouped.most_common(12):
++                ex_k, ex_e = examples[(st, _)]
++                print(f'  [{st}] {cnt:5d}x  e.g. {ex_k}: {ex_e[:140]}')
++
++    if index_json.is_file():
++        idx = json.loads(index_json.read_text(encoding='utf-8'))
++        shaders = idx.get('shaders', {})
++        kinds = collections.Counter()
++        caps = collections.Counter()
++        unk_shaders = 0
++        for s in shaders.values():
++            has_unk = False
++            for b in s.get('bindings', ()):
++                k = b.get('kind', '?')
++                kinds[k] += 1
++                if k == '?':
++                    has_unk = True
++            if has_unk:
++                unk_shaders += 1
++            for c in s.get('caps', ()):
++                caps[c] += 1
++        print(f'Index metadata: game={idx.get("game")} chain={idx.get("chain")} vk_chain={idx.get("vk_chain")} entries={len(shaders):,}')
++        pool_summary = ', '.join(f'{k}={kinds[k]}' for k in ('tex_pool', 'samp_pool', 'img_pool', 'tbuf_pool', 'tbuf_ubo', 'img_ubo') if kinds[k])
++        print(f'Bindless & pool bindings: {pool_summary or "none"} (unknown-kind shaders: {unk_shaders})')
++        nonu = ', '.join(f'{c}={caps[c]}' for c in sorted(caps) if 'NonUniform' in c or 'ImageBuffer' in c or 'StorageImage' in c)
++        if nonu:
++            print(f'Key Vulkan capabilities: {nonu}')
++        if unk_shaders:
++            rc = 1
++
++    if check_spirv and vk_lib.is_file():
++        vkb = ROOT / 'dm/gfx/tools' / ('vk_android_win.py' if os.name == 'nt' else 'vk_android_build.py')
++        env = os.environ.copy()
++        if not env.get('SPIRV_VAL'):
++            for cand in (shutil.which('spirv-val'), r'D:\VulkanSDK\Bin\spirv-val.exe'):
++                if cand and Path(cand).is_file():
++                    env['SPIRV_VAL'] = str(cand)
++                    break
++        print(f'Running spirv-val verification on {vk_lib} ...')
++        r = subprocess.run([sys.executable, str(vkb), '--check', str(vk_lib)], env=env)
++        if r.returncode != 0:
++            rc = r.returncode
++
++    return rc
++
++
++def audit_log(log_path: Path) -> int:
++    text = log_path.read_text(encoding='utf-8', errors='replace')
++    lines = text.splitlines()
++    reds = collections.Counter()
++    missing_shaders = set()
++    driver_lines = []
++    bindless_lines = []
++    for ln in lines:
++        if '[RED]' in ln:
++            reds[norm_err(ln.split('[RED]', 1)[1])] += 1
++            m = re.search(r'shader ([0-9a-f]{16})', ln)
++            if m and ('not in' in ln or 'skipped' in ln or 'refused' in ln):
++                missing_shaders.add(m.group(1))
++        if any(k in ln for k in ('bindless tables:', 'Vulkan 1.', 'Turnip', 'Adreno', 'LSFG', 'ZeroFG')):
++            if len(driver_lines) < 12:
++                driver_lines.append(ln.strip())
++        if 'bindless tables:' in ln:
++            bindless_lines.append(ln.strip())
++    print(f'=== FoxStream Device Log Audit: {log_path.name} ({len(lines):,} lines) ===')
++    for d in driver_lines[:8]:
++        print(' ', d[:160])
++    print(f'Unique [RED] patterns: {len(reds)}, missing/refused shader keys: {len(missing_shaders)}')
++    for msg, cnt in reds.most_common(12):
++        print(f'  {cnt:5d}x  [RED] {msg[:150]}')
++    return 0
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser(description='FoxStream shader library & device log auditor')
++    ap.add_argument('--lib-dir', type=Path, help='Shader library directory containing _vk_build.json / dmsh_vk.lib')
++    ap.add_argument('--log', type=Path, help='Android device run log file')
++    ap.add_argument('--check-spirv', action='store_true', help='Validate every module inside dmsh_vk.lib with spirv-val')
++    args = ap.parse_args()
++    if not args.lib_dir and not args.log:
++        ap.error('Provide --lib-dir and/or --log')
++    rc = 0
++    if args.lib_dir:
++        rc |= audit_build(args.lib_dir, args.check_spirv)
++    if args.log:
++        rc |= audit_log(args.log)
++    return rc
++
++
++if __name__ == '__main__':
++    raise SystemExit(main())
+diff --git a/scripts/fox_chain_verify.py b/scripts/fox_chain_verify.py
+new file mode 100644
+--- /dev/null
++++ b/scripts/fox_chain_verify.py
+@@ -0,0 +1,137 @@
++#!/usr/bin/env python3
++"""FoxStream Toolchain & ABI Integrity Verifier.
++
++Checks (or syncs with `--sync`) that:
++  1. `dm/gfx/tools/dmsh_xlate_bin/*.dll` match the in-repo C# sources (`XlateSourceSha`)
++  2. `dm/gfx/tools/dmsh_chain.lock` matches the shipped DLL fingerprints
++  3. `dm/gfx/nvn/dmsh_chain.h` and `dm/gfx/nvn/dmsh_chain_vk.h` match the computed hashes
++  4. `dm/gfx/nvn/dmsh_abi_vk.h` pool bindings match `dm/gfx/vk_android/vka_tex.c`
++  5. `android/host/catalog.py` succeeds across all shipped game profiles
++"""
++from __future__ import annotations
++
++import argparse
++import os
++import re
++import shutil
++import subprocess
++import sys
++import tempfile
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parent.parent
++TOOLS = ROOT / 'dm/gfx/tools'
++sys.path.insert(0, str(TOOLS))
++
++
++def read_define(path: Path, name: str) -> str | None:
++    if not path.is_file():
++        return None
++    m = re.search(rf'#define\s+{re.escape(name)}\s+"([^"]+)"', path.read_text(encoding='utf-8'))
++    return m.group(1) if m else None
++
++
++def sync_all(rebuild_dotnet: bool = False) -> int:
++    import dmsh_chain
++    import tool_lock
++
++    if rebuild_dotnet:
++        src_sha = dmsh_chain.xlate_source_sha()
++        csproj = TOOLS / 'dmsh_xlate/dmsh_xlate.csproj'
++        print(f'[sync] Building dmsh_xlate.csproj (XlateSourceSha={src_sha}) ...')
++        r = subprocess.run(['dotnet', 'build', str(csproj), '-c', 'Release', f'-p:XlateSourceSha={src_sha}', '-v', 'minimal'], cwd=ROOT)
++        if r.returncode != 0:
++            return r.returncode
++        out_dir = TOOLS / 'dmsh_xlate/bin/Release/net10.0'
++        bin_dir = TOOLS / 'dmsh_xlate_bin'
++        for fn in ('dmsh_xlate.dll', 'dmsh_xlate.pdb', 'Ryujinx.Graphics.Shader.dll', 'Ryujinx.Common.dll', 'Spv.Generator.dll'):
++            src = out_dir / fn
++            if src.is_file():
++                shutil.copy2(src, bin_dir / fn)
++
++    lock = TOOLS / 'dmsh_chain.lock'
++    want = dict(l.rstrip('\n').split('\t', 1) for l in lock.read_text(encoding='utf-8').splitlines() if '\t' in l and not l.startswith('#'))
++    for dll in ('dmsh_xlate.dll', 'Ryujinx.Graphics.Shader.dll', 'Ryujinx.Common.dll'):
++        want[dll] = tool_lock.sha16(str(TOOLS / 'dmsh_xlate_bin' / dll))
++    emb = tool_lock.xlate_embedded()
++    src = dmsh_chain.xlate_source_sha()
++    if emb != src:
++        print(f'[RED] Embedded xlate_source {emb} != repo source {src}; rerun with --rebuild-dotnet', file=sys.stderr)
++        return 1
++    want['xlate_source'] = emb
++    lines = ['# Translation chain tool fingerprints (written by tool_lock.py --update-lock; regenerate after changing tools and commit it)']
++    for k in ('dmsh_xlate.dll', 'Ryujinx.Graphics.Shader.dll', 'Ryujinx.Common.dll', 'xlate_source', 'spirv-cross', 'metal_macosx', 'metal_iphoneos'):
++        if k in want:
++            lines.append(f'{k}\t{want[k]}')
++    lock.write_text('\n'.join(lines) + '\n', encoding='utf-8')
++    print(f'[sync] Updated dmsh_chain.lock (xlate_source={emb})')
++
++    subprocess.run([sys.executable, str(TOOLS / 'dmsh_chain.py'), '--header'], check=True, cwd=ROOT)
++    subprocess.run([sys.executable, str(TOOLS / 'vk_android_build.py'), '--header'], check=True, cwd=ROOT)
++    return check_all(check_catalog=True)
++
++
++def check_all(check_catalog: bool = False) -> int:
++    import dmsh_chain
++    import tool_lock
++    import vk_android_delta as delta
++
++    errors = []
++    lock = TOOLS / 'dmsh_chain.lock'
++    want = dict(l.rstrip('\n').split('\t', 1) for l in lock.read_text(encoding='utf-8').splitlines() if '\t' in l and not l.startswith('#'))
++    for dll in ('dmsh_xlate.dll', 'Ryujinx.Graphics.Shader.dll', 'Ryujinx.Common.dll'):
++        actual = tool_lock.sha16(str(TOOLS / 'dmsh_xlate_bin' / dll))
++        if want.get(dll) != actual:
++            errors.append(f'{dll}: lock={want.get(dll)} actual={actual}')
++    emb = tool_lock.xlate_embedded()
++    src = dmsh_chain.xlate_source_sha()
++    if emb != src:
++        errors.append(f'xlate_source mismatch: embedded={emb} repo={src}')
++    if want.get('xlate_source') != src:
++        errors.append(f'lock xlate_source mismatch: lock={want.get("xlate_source")} repo={src}')
++
++    chain_now = dmsh_chain.version()
++    chain_hdr = read_define(ROOT / 'dm/gfx/nvn/dmsh_chain.h', 'DMSH_CHAIN')
++    if chain_now != chain_hdr:
++        errors.append(f'DMSH_CHAIN mismatch: header={chain_hdr} computed={chain_now}')
++
++    v_out = subprocess.check_output([sys.executable, str(TOOLS / 'vk_android_build.py'), '--version'], text=True, cwd=ROOT).strip()
++    vk_hdr = read_define(ROOT / 'dm/gfx/nvn/dmsh_chain_vk.h', 'DMSH_VK_CHAIN')
++    if v_out != vk_hdr:
++        errors.append(f'DMSH_VK_CHAIN mismatch: header={vk_hdr} computed={v_out}')
++
++    abi_now = delta.abi_digest()
++    abi_hdr = read_define(ROOT / 'dm/gfx/nvn/dmsh_chain_vk.h', 'DMSH_VK_ABI')
++    if abi_now != abi_hdr:
++        errors.append(f'DMSH_VK_ABI mismatch: header={abi_hdr} computed={abi_now}')
++
++    if check_catalog:
++        tids = sorted(p.name for p in (ROOT / 'dm/games').iterdir() if p.is_dir() and re.fullmatch(r'[0-9A-Fa-f]{16}', p.name) and (p / 'game.tsv').is_file())
++        with tempfile.TemporaryDirectory(prefix='fox_cat_') as td:
++            r = subprocess.run([sys.executable, str(ROOT / 'android/host/catalog.py'), ','.join(tids), td], capture_output=True, text=True, cwd=ROOT)
++            if r.returncode != 0:
++                errors.append(f'catalog.py failed across {len(tids)} games:\n{r.stderr.strip()}')
++            else:
++                print(f'[OK] catalog.py validated {len(tids)} game profiles cleanly')
++
++    if errors:
++        for e in errors:
++            print(f'[RED] {e}', file=sys.stderr)
++        return 1
++    print(f'[OK] FoxStream chain & ABI verified: xlate={src} chain={chain_now} vk_chain={v_out} vk_abi={abi_now}')
++    return 0
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser(description='FoxStream toolchain & ABI verifier')
++    ap.add_argument('--sync', action='store_true', help='Update dmsh_chain.lock and chain headers')
++    ap.add_argument('--rebuild-dotnet', action='store_true', help='Rebuild dmsh_xlate DLLs before syncing')
++    ap.add_argument('--catalog', action='store_true', help='Also run android/host/catalog.py across all profiles')
++    args = ap.parse_args()
++    if args.sync:
++        return sync_all(rebuild_dotnet=args.rebuild_dotnet)
++    return check_all(check_catalog=args.catalog)
++
++
++if __name__ == '__main__':
++    raise SystemExit(main())
+diff --git a/dm/peanuts/peanuts_frametime.c b/dm/peanuts/peanuts_frametime.c
+new file mode 100644
+--- /dev/null
++++ b/dm/peanuts/peanuts_frametime.c
+@@ -0,0 +1,53 @@
++// the time between the game's own presented frames (peanuts_frametime.h). Written on the present thread (pn_ft_note from peanuts_tick), read from
++// the UI thread (Bridge.frameTimes over JNI, below). Each entry is one atomic word, stored relaxed; the write counter is stored with release after the entry and
++// read with acquire, so a reader sees every entry the counter covers. An entry being overwritten while it is read can tear into an older or newer value: accepted.
++#include "peanuts_frametime.h"
++#include <stdatomic.h>
++#include <time.h>
++
++#define FT_MAX_DELTA_NS 1000000000ull   // a gap over 1 s is a pause, not a frame time
++
++static _Atomic uint32_t g_ft[PN_FT_CAP];   // intervals in microseconds, entry i of the sequence at i % PN_FT_CAP
++static _Atomic uint64_t g_w;               // how many intervals were ever stored
++static uint64_t g_last_ns;                 // the previous presented frame (present thread only)
++static int g_have_last;
++
++void pn_ft_push(uint64_t now_ns) {
++    if (!g_have_last) { g_last_ns = now_ns; g_have_last = 1; return; }
++    uint64_t last = g_last_ns;
++    g_last_ns = now_ns;
++    if (now_ns < last || now_ns - last > FT_MAX_DELTA_NS) return;   // a clock that went back, or a pause
++    uint64_t us = (now_ns - last + 500) / 1000;   // rounded to the microsecond
++    if (us > UINT32_MAX) us = UINT32_MAX;
++    uint64_t w = atomic_load_explicit(&g_w, memory_order_relaxed);
++    atomic_store_explicit(&g_ft[w % PN_FT_CAP], (uint32_t)us, memory_order_relaxed);
++    atomic_store_explicit(&g_w, w + 1, memory_order_release);
++}
++
++void pn_ft_note(void) {
++    struct timespec ts;
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++    pn_ft_push((uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec);
++}
++
++int pn_ft_read(float *out_ms, int n) {
++    if (!out_ms || n <= 0) return 0;
++    uint64_t w = atomic_load_explicit(&g_w, memory_order_acquire);
++    uint64_t stored = w < PN_FT_CAP ? w : PN_FT_CAP;
++    uint64_t m = (uint64_t)n < stored ? (uint64_t)n : stored;
++    for (uint64_t i = 0; i < m; i++) {
++        uint32_t us = atomic_load_explicit(&g_ft[(w - m + i) % PN_FT_CAP], memory_order_relaxed);
++        out_ms[i] = (float)us / 1000.0f;
++    }
++    return (int)m;
++}
++
++void pn_ft_reset(void) {
++    atomic_store_explicit(&g_w, 0, memory_order_release);
++    g_have_last = 0;
++}
++
++// ---- Host export for libnxlaunch.so (libnxhost.map exports nxhost_*) ----
++__attribute__((visibility("default"))) int nxhost_pn_ft_read(float *out_ms, int n) {
++    return pn_ft_read(out_ms, n);
++}
+diff --git a/dm/peanuts/peanuts_graph.c b/dm/peanuts/peanuts_graph.c
+new file mode 100644
+--- /dev/null
++++ b/dm/peanuts/peanuts_graph.c
+@@ -0,0 +1,163 @@
++// the host side of the overlay's frame-time graph (peanuts_graph.h). The launcher's block (slot 1) is kept packed; every game frame the bars are painted into
++// the copy and the copy is given back to the host's overlay, so the graph moves at the game's frame rate while the rest of the block still changes twice a second.
++#include "peanuts_graph.h"
++#include "peanuts_frametime.h"
++#include <pthread.h>
++#include <stdatomic.h>
++#include <stdlib.h>
++#include <string.h>
++
++#define WINDOW PN_FT_CAP   // the frames the target is the median of (Hud.WINDOW)
++#define VIS __attribute__((visibility("default")))
++
++// A host without the overlay (Mac, tests) links without it
++__attribute__((weak)) int nxhost_overlay_set(int slot, const void *px, int w, int h, int stride);
++__attribute__((weak)) int nxhost_overlay_state(void);   // below 0: the present does not draw the overlay (DM_VK_OVERLAY=0, or its pipeline failed) and the launcher's views do
++
++static pthread_mutex_t gr_mu = PTHREAD_MUTEX_INITIALIZER;
++static uint8_t *gr_copy;       // the slot-1 block, w * h * 4 bytes
++static int gr_w, gr_h;
++static int g_rx, g_ry, g_rw, g_rh;   // the bars' box in the launcher's bitmap; g_rw or g_rh 0 = off
++static int gr_shift;                 // the leading transparent rows moved to the bottom of the copy (a bottom corner): the box is that many rows higher
++static _Atomic int gr_plain;   // pn_graph_plain: on-pace bars light grey (the pill) instead of green (the table, the default)
++static _Atomic int gr_solid;   // pn_graph_solid: the table's bars, on pace in the menu's yellow and slow orange, solid
++static _Atomic int gr_bars = PN_GRAPH_BARS;   // the columns the box is split into (pn_graph_bars: the table 48, the pill fewer)
++static _Atomic int gr_corner = 1;    // the stats block's place, vka_ovl.h: 0 top left, 1 top right, 2 bottom left, 3 bottom right, 4 top centre, 6 bottom centre
++
++static int cmpf(const void *a, const void *b) { float x = *(const float *)a, y = *(const float *)b; return (x > y) - (x < y); }
++
++static void put(uint8_t *p, uint32_t rgb, int alpha) {
++    p[0] = (uint8_t)((((rgb >> 16) & 255) * alpha + 127) / 255);
++    p[1] = (uint8_t)((((rgb >> 8) & 255) * alpha + 127) / 255);
++    p[2] = (uint8_t)(((rgb & 255) * alpha + 127) / 255);
++    p[3] = (uint8_t)alpha;
++}
++
++void pn_graph_draw(uint8_t *px, int stride, int x, int y, int w, int h, const float *ms, int n) {
++    if (!px || !ms || n <= 0 || w <= 0 || h <= 0 || x < 0 || y < 0) return;
++    int sx = x >= 2 ? x - 2 : 0;
++    for (int r = 0; r < h; r++) {   // each row from the background left of it, so a background that changes from top to bottom (the pill's sheen, PillBg) shows no box
++        uint8_t *row = px + (size_t)(y + r) * stride, bg[4];
++        memcpy(bg, row + (size_t)sx * 4, 4);
++        row += (size_t)x * 4;
++        for (int c = 0; c < w; c++) memcpy(row + c * 4, bg, 4);
++    }
++    float tmp[WINDOW];
++    int m = n < WINDOW ? n : WINDOW;
++    const float *all = ms + (n - m);
++    memcpy(tmp, all, (size_t)m * sizeof(float));
++    qsort(tmp, (size_t)m, sizeof(float), cmpf);
++    float target = m % 2 ? tmp[m / 2] : (tmp[m / 2 - 1] + tmp[m / 2]) * 0.5f;
++    int bars = atomic_load(&gr_bars);
++    int show = n < bars ? n : bars;
++    float step = (float)w / bars;
++    int gap = step > 3.0f ? 1 : 0;
++    for (int i = 0; i < show; i++) {
++        float f = ms[n - show + i];
++        int col = bars - show + i;
++        int x0 = (int)(col * step), x1 = (int)((col + 1) * step) - gap;
++        if (x1 > w) x1 = w;
++        if (x1 <= x0) x1 = x0 + 1 <= w ? x0 + 1 : w;
++        int bucket = 0;
++        if (target > 0 && f > 0) { bucket = (int)(f / (target * 2.0f) * 8); if (bucket > 7) bucket = 7; }
++        int bh = h * (bucket + 1) / 8;
++        if (bh < 1) bh = 1;
++        int plain = atomic_load(&gr_plain), solid = atomic_load(&gr_solid);
++        uint32_t rgb = f <= target * 1.15f ? (solid ? 0xFFD54F : plain ? 0xBDBDBD : 0x4CAF50) : f >= target * 2.0f ? 0xF44336 : solid || plain ? 0xFF9670 : 0xFFC107;   // very slow red; on pace / slow: green / yellow by default, light grey / orange (Look.BAD) on the pill (pn_graph_plain), yellow / orange on the table (pn_graph_solid)
++        for (int r = h - bh; r < h; r++) {
++            uint8_t *row = px + (size_t)(y + r) * stride + (size_t)x * 4;
++            for (int c = x0; c < x1; c++) put(row + c * 4, rgb, solid ? 255 : 217);
++        }
++    }
++}
++
++static int rect_ok(void) { return g_rw > 0 && g_rh > 0 && g_rx >= 0 && g_ry - gr_shift >= 0 && g_rx + g_rw <= gr_w && g_ry - gr_shift + g_rh <= gr_h; }
++
++static void draw_current(uint8_t *px, int stride) {
++    float ms[WINDOW];
++    int n = pn_ft_read(ms, WINDOW);
++    if (n >= 10) pn_graph_draw(px, stride, g_rx, g_ry - gr_shift, g_rw, g_rh, ms, n);
++}
++
++// The block's leading rows that are fully transparent (alpha 0 across the row), at most h - 1: the launcher's safety margin at the top, for a top corner
++static int lead_rows(const uint8_t *px, int stride, int w, int h) {
++    int n = 0;
++    while (n < h - 1) {
++        const uint8_t *row = px + (size_t)n * stride;
++        for (int c = 0; c < w; c++) if (row[c * 4 + 3]) return n;
++        n++;
++    }
++    return n;
++}
++
++// The first `lead` rows moved below the others (a rotation of the rows), in place
++void pn_graph_rotate_rows(uint8_t *px, int stride, int w, int h, int lead) {
++    if (!px || lead <= 0 || lead >= h || w <= 0) return;
++    size_t rb = (size_t)w * 4;
++    uint8_t *tmp = malloc(rb * (size_t)lead);
++    if (!tmp) return;
++    for (int r = 0; r < lead; r++) memcpy(tmp + r * rb, px + (size_t)r * stride, rb);
++    for (int r = lead; r < h; r++) memmove(px + (size_t)(r - lead) * stride, px + (size_t)r * stride, rb);
++    for (int r = 0; r < lead; r++) memcpy(px + (size_t)(h - lead + r) * stride, tmp + r * rb, rb);
++    free(tmp);
++}
++
++VIS void peanuts_ovl_block(int slot, void *px, int w, int h, int stride) {
++    if (slot != 1) return;
++    pthread_mutex_lock(&gr_mu);
++    if (!px || w <= 0 || h <= 0 || stride < w * 4) { free(gr_copy); gr_copy = NULL; gr_w = gr_h = 0; gr_shift = 0; pthread_mutex_unlock(&gr_mu); return; }
++    if (w != gr_w || h != gr_h || !gr_copy) {
++        free(gr_copy);
++        gr_copy = malloc((size_t)w * h * 4);
++        gr_w = gr_copy ? w : 0; gr_h = gr_copy ? h : 0;
++    }
++    if (gr_copy) {
++        int corner = atomic_load(&gr_corner);
++        // a bottom place (bit 2): the margin's rows go below the text, in the caller's pixels (what the host draws) and in the copy
++        gr_shift = corner & 2 ? lead_rows((const uint8_t *)px, stride, w, h) : 0;
++        pn_graph_rotate_rows((uint8_t *)px, stride, w, h, gr_shift);
++        for (int r = 0; r < h; r++) memcpy(gr_copy + (size_t)r * w * 4, (const uint8_t *)px + (size_t)r * stride, (size_t)w * 4);
++        if (rect_ok()) { draw_current(gr_copy, w * 4); draw_current((uint8_t *)px, stride); }   // the caller's pixels too: no frame of stale bars
++    }
++    pthread_mutex_unlock(&gr_mu);
++}
++
++void pn_graph_plain(int on) { atomic_store(&gr_plain, on ? 1 : 0); }
++void pn_graph_solid(int on) { atomic_store(&gr_solid, on ? 1 : 0); }
++void pn_graph_bars(int n) { atomic_store(&gr_bars, n >= 1 && n <= PN_GRAPH_BARS ? n : PN_GRAPH_BARS); }
++
++void pn_graph_corner(int corner) { atomic_store(&gr_corner, (corner >= 0 && corner <= 4) || corner == 6 ? corner : 1); }
++
++// The corner of an overlay slot for the host's present (vka_present.c): the stats block (slot 1) where the launcher says; the build tag (slot 0, top left) moves to the
++// top right when the stats block is top left
++VIS int peanuts_ovl_corner(int slot, int dflt) {
++    int c = atomic_load(&gr_corner);
++    if (slot == 1) return c;
++    if (slot == 0 && c == 0) return 1;
++    return dflt;
++}
++
++void pn_graph_rect(int x, int y, int w, int h) {
++    pthread_mutex_lock(&gr_mu);
++    g_rx = x; g_ry = y; g_rw = w; g_rh = h;
++    pthread_mutex_unlock(&gr_mu);
++}
++
++void pn_graph_frame(void) {
++    if (!nxhost_overlay_set) return;
++    if (nxhost_overlay_state && nxhost_overlay_state() < 0) return;   // nobody shows this copy: the launcher's views draw the block, with the bars peanuts_ovl_block painted
++    pthread_mutex_lock(&gr_mu);
++    if (gr_copy && rect_ok()) {
++        draw_current(gr_copy, gr_w * 4);
++        nxhost_overlay_set(1, gr_copy, gr_w, gr_h, gr_w * 4);   // copies the pixels itself; under the lock so the launcher cannot replace the copy meanwhile
++    }
++    pthread_mutex_unlock(&gr_mu);
++}
++
++// ---- Host exports for libnxlaunch.so (libnxhost.map exports nxhost_*) ----
++VIS void nxhost_pn_ovl_block(int slot, void *px, int w, int h, int stride) { peanuts_ovl_block(slot, px, w, h, stride); }
++VIS void nxhost_pn_graph_rect(int x, int y, int w, int h) { pn_graph_rect(x, y, w, h); }
++VIS void nxhost_pn_graph_plain(int on) { pn_graph_plain(on); }
++VIS void nxhost_pn_graph_solid(int on) { pn_graph_solid(on); }
++VIS void nxhost_pn_graph_bars(int n) { pn_graph_bars(n); }
++VIS void nxhost_pn_overlay_corner(int corner) { pn_graph_corner(corner); }
