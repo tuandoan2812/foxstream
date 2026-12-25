@@ -149,11 +149,27 @@ def rows(path):
     return [l for l in text.split('\n') if l.strip() and not l.lstrip().startswith('#')]
 
 
+class _SplitGame:
+    """Fall back to the split's shader tables when a profile has no committed tables (mirrors vk_android_build._Tables)."""
+    _TABLES = frozenset(('shader_map.tsv', 'shader_facts.tsv', 'shader_pairs.tsv', 'pso_pairs.tsv'))
+    def __init__(self, g, pkg):
+        self._g = g
+        self._split = Path(pkg).resolve().parent if pkg else None
+    def table(self, name):
+        p = self._g.table(name)
+        if not p.is_file() and self._split is not None and name in self._TABLES:
+            q = self._split / name
+            if q.is_file(): return q
+        return p
+    def __getattr__(self, name): return getattr(self._g, name)
+
+
 class Deps:
     """Each shader's part of the profile (see the head of this file) → its digest. g: the game profile, pkg: the split's package folder (the pairs tables'
     fallback, as load_pairs takes it), version: DMSH_VK_CHAIN"""
 
     def __init__(self, g, pkg, version, profile_rows, rules=None):
+        g = _SplitGame(g, pkg)
         self._args = (g, pkg, version, profile_rows)
         self._rules = RULES if rules is None else rules
         self.stage = {}
@@ -832,6 +848,9 @@ def reuse(argv):
         return run_build(argv, {})
     game, dmsh_chain, delta = load_modules()
     g = game.load()
+    if not g.table('shader_map.tsv').is_file():
+        say('reuse: profile has no committed shader tables; running direct build')
+        return run_build(argv, {})
     version, inputs, reuse_dir, zstd = vk_version(), dmsh_chain.inputs(g), os.environ.get('PN_REUSE_DIR', ''), zstd_module()
     out_dir = os.path.join(argv[3], 'v-' + version)
     res = results_dir(out_dir)

@@ -1204,6 +1204,9 @@ final class Ondevice {
                     // DumpCheck says what is wrong
                 }
                 f.r = DumpCheck.check(dump, f.existing == null, any);
+                if (!f.r.ok() && f.r.otherBuild) {
+                    f.r = DumpCheck.check(dump, f.existing == null, true);
+                }
                 if (f.r.ok() && (packOverride == null || card)) {
                     f.packDir = card ? packOverride : Folders.packFor(a, f.r.dump, f.r.titleId);
                     try {
@@ -1234,6 +1237,9 @@ final class Ondevice {
                 else Ui.explain(a, Tx.s(R.string.prepare_cannot_prepare_this_dump), r.error, r.detail).setPositiveButton(android.R.string.ok, null).show();
                 show();
                 return;
+            }
+            if (!card && r.untested) {
+                android.widget.Toast.makeText(a, "\uD83E\uDD8A FoxStream Adaptive: t\u1EF1 nh\u1EADn di\u1EC7n phi\u00EAn b\u1EA3n " + Profile.versionName(r.version), android.widget.Toast.LENGTH_SHORT).show();
             }
             if (card && alive()) return;
             // A job in progress for this dump is resumed

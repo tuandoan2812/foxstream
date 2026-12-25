@@ -795,7 +795,7 @@ public final class PackService extends Service {
                 String bad = splitMatchesProfile(j, split);
                 if (bad != null) return bad;
                 File foxReuse = new File(PackNative.repo(), "dm/peanuts/reuse/shader_reuse.py");
-                if (!engine.simulated() && foxReuse.isFile()) {
+                if (!engine.simulated() && !j.tryAnyway() && foxReuse.isFile()) {
                     PackEngine.setenv("PN_REUSE_DIR", new File(getNoBackupFilesDir(), "reuse/" + j.titleId()).getPath());
                     tool = "dm/peanuts/reuse/shader_reuse.py";
                 } else {
@@ -931,33 +931,40 @@ public final class PackService extends Service {
         PackEngine.setenv("SPIRV_VAL", "libSPIRV-Tools-shared.so");
         // a library without every shader is a failed step, never a finished one; with Try anyway (the player's choice, warned that parts may not show) it is written
         PackEngine.setenv("DMSH_VK_REQUIRE_ALL", j.tryAnyway() ? "0" : "1");
-        if (j.tryAnyway() && (s.equals("shaders") || s.equals("pack"))) {
-            File adRoot = new File(od, "adaptive-games");
-            File adGame = new File(adRoot, j.titleId());
-            adGame.mkdirs();
-            File profDir = new File(PackNative.repo(), "dm/games/" + j.titleId());
-            for (String fn : new String[] {"game.tsv", "bf_want.tsv", "dual_want.tsv"}) {
-                File srcF = new File(profDir, fn);
-                if (srcF.isFile()) {
-                    try { Files.copy(srcF.toPath(), new File(adGame, fn).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING); } catch (IOException ignored) {}
-                }
-            }
-            for (String fn : new String[] {"shader_map.tsv", "shader_facts.tsv", "shader_pairs.tsv", "pso_pairs.tsv", "geo_pairs.tsv"}) {
-                File srcF = new File(split, fn);
-                if (srcF.isFile()) {
-                    try { Files.copy(srcF.toPath(), new File(adGame, fn).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING); } catch (IOException ignored) {}
-                }
-            }
-            File pairsF = new File(adGame, "shader_pairs.tsv");
-            if (!pairsF.isFile()) {
-                try { Files.write(pairsF.toPath(), new byte[0]); } catch (IOException ignored) {}
-            }
-            if (s.equals("pack")) {
+        if (j.tryAnyway() && (s.equals("rewrite") || s.equals("shaders") || s.equals("pack"))) {
+            if (s.equals("rewrite") || s.equals("pack")) {
                 pack.mkdirs();
                 try { Files.write(new File(pack, ".fox_adaptive").toPath(), "adaptive\n".getBytes(StandardCharsets.UTF_8)); } catch (IOException ignored) {}
             }
-            PackEngine.setenv("DM_GAMES_DIR", adRoot.getPath());
-            PackEngine.setenv("DM_GAMES_FIRST", "1");
+            if (s.equals("shaders") || s.equals("pack")) {
+                File adRoot = new File(od, "adaptive-games");
+                File adGame = new File(adRoot, j.titleId());
+                adGame.mkdirs();
+                File profDir = new File(PackNative.repo(), "dm/games/" + j.titleId());
+                File[] profFiles = profDir.listFiles();
+                if (profFiles != null) {
+                    for (File srcF : profFiles) {
+                        String fn = srcF.getName();
+                        if (!srcF.isFile() || fn.startsWith("shader_") || fn.equals("pso_pairs.tsv") || fn.equals("geo_pairs.tsv") || fn.equals("vk_manifest.tsv")) continue;
+                        try { Files.copy(srcF.toPath(), new File(adGame, fn).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING); } catch (IOException ignored) {}
+                    }
+                }
+                for (String fn : new String[] {"shader_map.tsv", "shader_facts.tsv", "shader_pairs.tsv", "pso_pairs.tsv", "geo_pairs.tsv"}) {
+                    File srcF = new File(split, fn);
+                    if (srcF.isFile()) {
+                        try { Files.copy(srcF.toPath(), new File(adGame, fn).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING); } catch (IOException ignored) {}
+                    }
+                }
+                File pairsF = new File(adGame, "shader_pairs.tsv");
+                if (!pairsF.isFile()) {
+                    try { Files.write(pairsF.toPath(), new byte[0]); } catch (IOException ignored) {}
+                }
+                PackEngine.setenv("DM_GAMES_DIR", adRoot.getPath());
+                PackEngine.setenv("DM_GAMES_FIRST", "1");
+            } else {
+                PackEngine.setenv("DM_GAMES_DIR", "");
+                PackEngine.setenv("DM_GAMES_FIRST", "");
+            }
         } else {
             PackEngine.setenv("DM_GAMES_DIR", "");
             PackEngine.setenv("DM_GAMES_FIRST", "");

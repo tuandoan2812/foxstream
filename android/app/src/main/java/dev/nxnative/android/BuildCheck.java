@@ -196,6 +196,7 @@ final class BuildCheck {
             return new Result(Kind.OTHER_BUILD, Words.s("err_the_pack_was_made_from", "The setup was made from another build of ") + name + " (" + firstMod + " " + shortId(firstWant) + Words.s("err_than_the_one_in_the", "…) than the one in the game ")
                     + (Nup.isNup(game) ? Nup.word(game) : "folder") + " (" + shortId(firstHave) + "…, " + Profile.versionName(parse(p.version))
                     + Words.s("err_its_code_would_crash_with", "). Its code would crash with this game: Update remakes the game's code from your game files (a few minutes; shaders are kept).\n\nBuild IDs that differ: ") + diff, diff.toString());
+        if (new File(p.dir, ".fox_adaptive").isFile()) return OK;
         Profile prof = Profile.of(p.titleId);
         Map<Long, Map<String, String>> sup = prof == null ? Map.of() : prof.buildMap();
         if (!sup.isEmpty()) {

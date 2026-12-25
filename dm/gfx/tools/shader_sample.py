@@ -614,8 +614,10 @@ def run(game, pack, old_version, abi, inputs, work, rom, main_spec, n, seed, job
 
 def rom_sources(game, keys):
     """{key: source} of the profile's shader_map.tsv for the keys whose source is a RomFS file (shader_seed.py read_sources; main's and captured shaders cannot be read back)"""
+    mp = game.table('shader_map.tsv')
+    if not mp.is_file(): return {}
     import shader_seed as SEED
-    src = SEED.read_sources(game.table('shader_map.tsv'), set(keys))
+    src = SEED.read_sources(mp, set(keys))
     return {k: s for k, s in src.items() if s.startswith('/') and not s.startswith(SEED.NOT_ROMFS)}
 
 

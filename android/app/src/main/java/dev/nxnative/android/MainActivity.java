@@ -2685,7 +2685,7 @@ public final class MainActivity extends Activity {
         AlertDialog[] d = new AlertDialog[1];
         box.addView(new Ui.Setting(this, "📁", Tx.s(R.string.add_folder), v -> { d[0].dismiss(); pickGamesFolder(); }).value(Tx.s(R.string.add_folder_text)).chevron(this).view);
         box.addView(new Ui.Setting(this, "📄", Tx.s(R.string.add_file), v -> { d[0].dismiss(); file.run(); }).value(Tx.s(access ? R.string.add_file_text_here : R.string.add_file_text)).chevron(this).view);
-        box.addView(new Ui.Setting(this, "\uD83D\uDCE6", "Import NSP / XCI / NSZ / XCZ \u2192 .nup", v -> { d[0].dismiss(); FoxImporter.open(this); }).value("Gi\u1EA3i m\u00E3 tr\u1EF1c ti\u1EBFp b\u1EB1ng prod.keys ngay tr\u00EAn \u0111i\u1EC7n tho\u1EA1i (Peanuts Importer)").chevron(this).view);
+        box.addView(new Ui.Setting(this, "\uD83D\uDCE6", "Ch\u01A1i tr\u1EF1c ti\u1EBFp NSP/XCI ho\u1EB7c Import \u2192 .nup", v -> { d[0].dismiss(); FoxImporter.open(this); }).value("G\u1EAFn tr\u1EF1c ti\u1EBFp .nsp/.xci (0 GB copy) ho\u1EB7c chuy\u1EC3n .nsz/.xcz sang .nup b\u1EB1ng prod.keys").chevron(this).view);
         if (access) box.addView(new Ui.Setting(this, "🔓", Tx.s(R.string.home_allow_all_files_access), v -> { d[0].dismiss(); openAccessSettings(); }).value(Tx.s(R.string.add_access_text)).chevron(this).view);
         d[0] = Ui.sheet(this, Tx.s(R.string.home_add_game), box).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
     }
