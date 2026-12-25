@@ -1494,9 +1494,20 @@ def sync_peanuts_core(peanuts_ref: str) -> None:
                 txt = data.decode("utf-8")
                 txt = txt.replace("../../../third_party/zstd/zstddeclib.c", "../../third_party/zstd/zstddeclib.c")
                 (import_dir / name).write_text(txt, encoding="utf-8")
+            elif name == "nx_icon.c":
+                txt = data.decode("utf-8")
+                txt = txt.replace("../../../third_party/stb/stb_image.h", "stb/stb_image.h")
+                txt = txt.replace("../../../third_party/stb/stb_image_write.h", "stb/stb_image_write.h")
+                (import_dir / name).write_text(txt, encoding="utf-8")
             else:
                 (import_dir / name).write_bytes(data)
             imp_copied += 1
+        stb_dir = import_dir / "stb"
+        stb_dir.mkdir(parents=True, exist_ok=True)
+        for stb_name in ("stb_image.h", "stb_image_write.h"):
+            stb_bytes = git_show_bytes(peanuts_ref, f"third_party/stb/{stb_name}")
+            if stb_bytes:
+                (stb_dir / stb_name).write_bytes(stb_bytes)
 
     native_java_bytes = git_show_bytes(peanuts_ref, "app/src/main/java/dev/peanuts/importer/Native.java")
     if native_java_bytes:
@@ -1683,7 +1694,64 @@ def sync_peanuts_core(peanuts_ref: str) -> None:
         print("[foxstream] Peanuts Core Item 4 (Audio Follow + KGSL GPU Floor Beat): synced & wired cleanly")
 
 
+def ensure_peanuts_build_wiring() -> None:
+    """Keep CMakeLists.txt, build.gradle targets, and dm/peanuts/import/nx_icon.c clean and conflict-free
+    during both Auto Sync and Build APK (removes obsolete duplicate dm/import target)."""
+    old_import_dir = REPO / "dm/import"
+    if old_import_dir.is_dir() and (PEANUTS_DIR / "import/CMakeLists.txt").is_file():
+        shutil.rmtree(old_import_dir)
+        print("[foxstream] Removed obsolete duplicate dm/import directory")
+
+    old_stub = JAVA_DIR / "NativeImporter.java"
+    if old_stub.is_file() and (JAVA_DIR / "FoxImporter.java").is_file():
+        old_stub.unlink()
+        print("[foxstream] Removed unused NativeImporter.java stub")
+
+    nx_icon = PEANUTS_DIR / "import/nx_icon.c"
+    if nx_icon.is_file():
+        stb_dir = PEANUTS_DIR / "import/stb"
+        stb_dir.mkdir(parents=True, exist_ok=True)
+        flip_stb = REPO / "dm/third_party/flip/tool"
+        for stb_name in ("stb_image.h", "stb_image_write.h"):
+            dst_stb = stb_dir / stb_name
+            if not dst_stb.is_file() and (flip_stb / stb_name).is_file():
+                s_txt = (flip_stb / stb_name).read_text(encoding="utf-8", errors="replace")
+                s_txt = s_txt.replace("std::frexp", "frexp").replace("std::", "")
+                dst_stb.write_text(s_txt, encoding="utf-8")
+        ic = nx_icon.read_text(encoding="utf-8")
+        ic_new = ic.replace("../../../third_party/stb/stb_image.h", "stb/stb_image.h")
+        ic_new = ic_new.replace("../../../third_party/stb/stb_image_write.h", "stb/stb_image_write.h")
+        ic_new = ic_new.replace("../../third_party/flip/tool/stb_image.h", "stb/stb_image.h")
+        ic_new = ic_new.replace("../../third_party/flip/tool/stb_image_write.h", "stb/stb_image_write.h")
+        if ic_new != ic:
+            nx_icon.write_text(ic_new, encoding="utf-8")
+            print("[foxstream] Fixed C11 stb_image include paths in dm/peanuts/import/nx_icon.c")
+
+    app_cmake = REPO / "android/app/src/main/cpp/CMakeLists.txt"
+    if app_cmake.is_file():
+        cm = app_cmake.read_text(encoding="utf-8")
+        cm_orig = cm
+        cm = re.sub(
+            r"(?m)^add_subdirectory\(\$\{CMAKE_CURRENT_SOURCE_DIR\}/\.\./\.\./\.\./\.\./\.\./dm/import\s+\$\{CMAKE_CURRENT_BINARY_DIR\}/import\)\r?\n?",
+            "",
+            cm,
+        )
+        if cm != cm_orig:
+            app_cmake.write_text(cm, encoding="utf-8")
+            print("[foxstream] Removed duplicate dm/import add_subdirectory from android/app/src/main/cpp/CMakeLists.txt")
+
+    if GRADLE_FILE.is_file() and (PEANUTS_DIR / "import/CMakeLists.txt").is_file():
+        bg = GRADLE_FILE.read_text(encoding="utf-8")
+        old_tgt = "targets 'nxhost', 'nxlaunch', 'nxadreno', 'hook_impl', 'main_hook', 'nxpack_decoder'"
+        new_tgt = "targets 'nxhost', 'nxlaunch', 'nxadreno', 'hook_impl', 'main_hook', 'nxpack_decoder', 'nximport'"
+        if "'nximport'" not in bg and old_tgt in bg:
+            bg = bg.replace(old_tgt, new_tgt, 1)
+            GRADLE_FILE.write_text(bg, encoding="utf-8")
+            print("[foxstream] Added 'nximport' native target to android/app/build.gradle")
+
+
 def rebrand_foxstream(theme_name: str = "keep_repo_theme") -> None:
+    ensure_peanuts_build_wiring()
     if GRADLE_FILE.is_file():
         bg = GRADLE_FILE.read_text(encoding="utf-8")
         bg_orig = bg
