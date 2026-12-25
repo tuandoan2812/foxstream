@@ -174,7 +174,7 @@ index 89eaccb5d..7c03bb769 100644
              Native.note(gpuNote + " (picked in the launcher; a DM_VK_DRIVER line in env.txt wins, the host's [vk] driver line says which ran)");
              Native.note(Recommend.logLine(Prefs.recStates(this, id)));   // each recommended setting with its value and source (yours / recommended / default); env.txt lines come later and win
 diff --git a/android/app/src/main/java/dev/nxnative/android/Lsfg.java b/android/app/src/main/java/dev/nxnative/android/Lsfg.java
-index e6647eb00..0c76aaf2e 100644
+index e6647eb00..077cc31d9 100644
 --- a/android/app/src/main/java/dev/nxnative/android/Lsfg.java
 +++ b/android/app/src/main/java/dev/nxnative/android/Lsfg.java
 @@ -59,16 +59,20 @@ final class Lsfg {
@@ -182,7 +182,7 @@ index e6647eb00..0c76aaf2e 100644
      // The settings: the main screen's defaults (Settings › Frame generation: "lsfg", "lsfg_mult", ...), then each game's own value of each (Game settings › Frame
      // generation, the in-game panel: "<key>@<title ID>"). A game without its own value takes the default; titleId null reads and writes the defaults
 -    static final String[] KEYS = {"lsfg", "lsfg_mult", "lsfg_target", "lsfg_flow", "lsfg_quality", FgChoice.KEY};
-+    static final String[] KEYS = {"lsfg", "lsfg_mult", "lsfg_target", "lsfg_flow", "lsfg_quality", "lsfg_npu", "lsfg_bacteria", "zeropacer", FgChoice.KEY};
++    static final String[] KEYS = {"lsfg", "lsfg_mult", "lsfg_target", "lsfg_flow", "lsfg_npu", "lsfg_bacteria", "zeropacer", "lsfg_quality", FgChoice.KEY};
      private static String key(String k, String titleId) { return OwnSetting.key(k, titleId); }
      private static boolean bool(Context c, String k, String titleId, boolean d) { return OwnSetting.bool(Prefs.store(prefs(c)), k, titleId, d); }
      private static int num(Context c, String k, String titleId, int d) { return OwnSetting.num(Prefs.store(prefs(c)), k, titleId, d); }
@@ -487,6 +487,150 @@ index 88de46ab9..350487205 100644
      /** Whether the game has its own overlay settings (the switch or any item) */
      static boolean ownOverlay(Context c, String titleId) {
          SharedPreferences p = of(c);
+diff --git a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
+index d328e4ccd..873d2f845 100644
+--- a/android/app/src/main/res/values-ar/strings.xml
++++ b/android/app/src/main/res/values-ar/strings.xml
+@@ -1068,6 +1068,7 @@
+     <string name="second_screen_note">يُعتّم الوضع التلقائي الشاشة المدمجة الأخرى عند ضغط الذاكرة. يُعتّمها خيار «دائمًا» منذ بدء اللعبة. يسري التغيير عند التشغيل التالي.</string>
+     <string name="game_auto">تلقائي</string>
+     <string name="game_memory_the_game_s_and">الذاكرة: للعبة وللهاتف</string>
++    <string name="game_frametime_graph">رسم زمن الإطار</string>
+     <string name="game_build_tag">وسم الإصدار</string>
+     <string name="game_battery_temperature_and_level">حرارة البطارية ومستواها</string>
+     <string name="game_cpu_clock_caps">حدود تردد CPU</string>
+diff --git a/android/app/src/main/res/values-de/strings.xml b/android/app/src/main/res/values-de/strings.xml
+index b0481559b..c2972b3e2 100644
+--- a/android/app/src/main/res/values-de/strings.xml
++++ b/android/app/src/main/res/values-de/strings.xml
+@@ -1044,6 +1044,7 @@
+     <string name="second_screen_note">Automatisch schaltet den zweiten eingebauten Bildschirm bei Speicherknappheit auf Schwarz. Immer tut dies ab Spielstart. Gilt ab dem nächsten Start.</string>
+     <string name="game_auto">Auto</string>
+     <string name="game_memory_the_game_s_and">Speicher: der des Spiels und der des Handys</string>
++    <string name="game_frametime_graph">Frametime-Diagramm</string>
+     <string name="game_build_tag">Build-Tag</string>
+     <string name="game_battery_temperature_and_level">Akkutemperatur und -stand</string>
+     <string name="game_cpu_clock_caps">CPU-Takt-Limits</string>
+diff --git a/android/app/src/main/res/values-es/strings.xml b/android/app/src/main/res/values-es/strings.xml
+index 4d5652661..37021ae10 100644
+--- a/android/app/src/main/res/values-es/strings.xml
++++ b/android/app/src/main/res/values-es/strings.xml
+@@ -1050,6 +1050,7 @@
+     <string name="second_screen_note">El modo automático pone en negro la otra pantalla integrada cuando falta memoria. Siempre lo hace desde el inicio del juego. Se aplica al volver a iniciar el juego.</string>
+     <string name="game_auto">Auto</string>
+     <string name="game_memory_the_game_s_and">Memoria: la del juego y la del móvil</string>
++    <string name="game_frametime_graph">Gráfico de tiempo de fotograma</string>
+     <string name="game_build_tag">Etiqueta de versión</string>
+     <string name="game_battery_temperature_and_level">Temperatura y nivel de la batería</string>
+     <string name="game_cpu_clock_caps">Límites de reloj de la CPU</string>
+diff --git a/android/app/src/main/res/values-fr/strings.xml b/android/app/src/main/res/values-fr/strings.xml
+index 48ea69949..2f90f416c 100644
+--- a/android/app/src/main/res/values-fr/strings.xml
++++ b/android/app/src/main/res/values-fr/strings.xml
+@@ -1050,6 +1050,7 @@
+     <string name="second_screen_note">Le mode automatique noircit le second écran intégré si la mémoire vient à manquer. Le mode Toujours le fait dès le démarrage du jeu. Prend effet au prochain lancement.</string>
+     <string name="game_auto">Auto</string>
+     <string name="game_memory_the_game_s_and">Mémoire : celle du jeu et celle du téléphone</string>
++    <string name="game_frametime_graph">Graphique de temps d\'image</string>
+     <string name="game_build_tag">Étiquette de version</string>
+     <string name="game_battery_temperature_and_level">Température et niveau de la batterie</string>
+     <string name="game_cpu_clock_caps">Plafonds d\'horloge du CPU</string>
+diff --git a/android/app/src/main/res/values-it/strings.xml b/android/app/src/main/res/values-it/strings.xml
+index b84ee5688..f064193c9 100644
+--- a/android/app/src/main/res/values-it/strings.xml
++++ b/android/app/src/main/res/values-it/strings.xml
+@@ -1050,6 +1050,7 @@
+     <string name="second_screen_note">La modalità automatica oscura il secondo schermo integrato quando la memoria scarseggia. Sempre lo oscura fin dall’avvio del gioco. Vale dal prossimo avvio.</string>
+     <string name="game_auto">Auto</string>
+     <string name="game_memory_the_game_s_and">Memoria: quella del gioco e quella del telefono</string>
++    <string name="game_frametime_graph">Grafico frametime</string>
+     <string name="game_build_tag">Tag della build</string>
+     <string name="game_battery_temperature_and_level">Temperatura e livello della batteria</string>
+     <string name="game_cpu_clock_caps">Limiti di clock della CPU</string>
+diff --git a/android/app/src/main/res/values-ko/strings.xml b/android/app/src/main/res/values-ko/strings.xml
+index 5774573d0..78e0ff89f 100644
+--- a/android/app/src/main/res/values-ko/strings.xml
++++ b/android/app/src/main/res/values-ko/strings.xml
+@@ -1038,6 +1038,7 @@
+     <string name="second_screen_note">자동은 메모리가 부족할 때, 항상은 게임을 시작할 때부터 다른 내장 화면을 검게 표시합니다. 다음 실행부터 적용됩니다.</string>
+     <string name="game_auto">자동</string>
+     <string name="game_memory_the_game_s_and">메모리: 게임 및 휴대폰</string>
++    <string name="game_frametime_graph">프레임타임 그래프</string>
+     <string name="game_build_tag">빌드 태그</string>
+     <string name="game_battery_temperature_and_level">배터리 온도와 잔량</string>
+     <string name="game_cpu_clock_caps">CPU 클럭 제한</string>
+diff --git a/android/app/src/main/res/values-pl/strings.xml b/android/app/src/main/res/values-pl/strings.xml
+index d82d7b4d6..c32c0233b 100644
+--- a/android/app/src/main/res/values-pl/strings.xml
++++ b/android/app/src/main/res/values-pl/strings.xml
+@@ -1056,6 +1056,7 @@
+     <string name="second_screen_note">Tryb automatyczny wygasza drugi wbudowany ekran przy małej ilości pamięci. Opcja Zawsze wygasza go od początku gry. Zmiana działa od następnego uruchomienia.</string>
+     <string name="game_auto">Auto</string>
+     <string name="game_memory_the_game_s_and">Pamięć: gry i telefonu</string>
++    <string name="game_frametime_graph">Wykres czasu klatki</string>
+     <string name="game_build_tag">Znacznik wersji</string>
+     <string name="game_battery_temperature_and_level">Temperatura i poziom baterii</string>
+     <string name="game_cpu_clock_caps">Limity taktowania CPU</string>
+diff --git a/android/app/src/main/res/values-pt-rBR/strings.xml b/android/app/src/main/res/values-pt-rBR/strings.xml
+index aa5098035..b7bfb95ee 100644
+--- a/android/app/src/main/res/values-pt-rBR/strings.xml
++++ b/android/app/src/main/res/values-pt-rBR/strings.xml
+@@ -1050,6 +1050,7 @@
+     <string name="second_screen_note">O modo automático escurece a outra tela integrada quando falta memória. Sempre faz isso desde o início do jogo. A mudança vale na próxima execução.</string>
+     <string name="game_auto">Automático</string>
+     <string name="game_memory_the_game_s_and">Memória: do jogo e do celular</string>
++    <string name="game_frametime_graph">Gráfico de frametime</string>
+     <string name="game_build_tag">Tag da build</string>
+     <string name="game_battery_temperature_and_level">Temperatura e nível da bateria</string>
+     <string name="game_cpu_clock_caps">Limites de clock da CPU</string>
+diff --git a/android/app/src/main/res/values-tr/strings.xml b/android/app/src/main/res/values-tr/strings.xml
+index aa71b5eb0..f4380a60b 100644
+--- a/android/app/src/main/res/values-tr/strings.xml
++++ b/android/app/src/main/res/values-tr/strings.xml
+@@ -1044,6 +1044,7 @@
+     <string name="second_screen_note">Otomatik mod, bellek azaldığında diğer dahili ekranı karartır. Her zaman seçeneği ekranı oyun başlar başlamaz karartır. Sonraki açılışta uygulanır.</string>
+     <string name="game_auto">Otomatik</string>
+     <string name="game_memory_the_game_s_and">Bellek: oyunun ve telefonun</string>
++    <string name="game_frametime_graph">Kare süresi grafiği</string>
+     <string name="game_build_tag">Sürüm etiketi</string>
+     <string name="game_battery_temperature_and_level">Pil sıcaklığı ve seviyesi</string>
+     <string name="game_cpu_clock_caps">CPU saat sınırları</string>
+diff --git a/android/app/src/main/res/values-uk/strings.xml b/android/app/src/main/res/values-uk/strings.xml
+index b0428eed1..8be65c5bc 100644
+--- a/android/app/src/main/res/values-uk/strings.xml
++++ b/android/app/src/main/res/values-uk/strings.xml
+@@ -1056,6 +1056,7 @@
+     <string name="second_screen_note">Автоматичний режим затемнює другий вбудований екран, коли бракує пам’яті. Режим «Завжди» робить це від початку гри. Зміни діятимуть із наступного запуску.</string>
+     <string name="game_auto">Авто</string>
+     <string name="game_memory_the_game_s_and">Пам\'ять: гри та телефона</string>
++    <string name="game_frametime_graph">Графік часу кадру</string>
+     <string name="game_build_tag">Тег збірки</string>
+     <string name="game_battery_temperature_and_level">Температура та рівень заряду батареї</string>
+     <string name="game_cpu_clock_caps">Обмеження частот CPU</string>
+diff --git a/android/app/src/main/res/values-zh-rCN/strings.xml b/android/app/src/main/res/values-zh-rCN/strings.xml
+index a8a7f2e8c..f56345b60 100644
+--- a/android/app/src/main/res/values-zh-rCN/strings.xml
++++ b/android/app/src/main/res/values-zh-rCN/strings.xml
+@@ -1038,6 +1038,7 @@
+     <string name="second_screen_note">自动模式会在内存紧张时让另一块内置屏幕显示黑屏。始终模式会从游戏启动时就显示黑屏。下次启动游戏时生效。</string>
+     <string name="game_auto">自动</string>
+     <string name="game_memory_the_game_s_and">内存：游戏的和手机的</string>
++    <string name="game_frametime_graph">帧时间图表</string>
+     <string name="game_build_tag">版本标签</string>
+     <string name="game_battery_temperature_and_level">电池温度和电量</string>
+     <string name="game_cpu_clock_caps">CPU 频率上限</string>
+diff --git a/android/app/src/main/res/values-zh-rTW/strings.xml b/android/app/src/main/res/values-zh-rTW/strings.xml
+index ecf69f1d7..874d4b9f7 100644
+--- a/android/app/src/main/res/values-zh-rTW/strings.xml
++++ b/android/app/src/main/res/values-zh-rTW/strings.xml
+@@ -1038,6 +1038,7 @@
+     <string name="second_screen_note">自動模式會在記憶體不足時讓另一個內建螢幕顯示黑畫面。選擇「一律」會從遊戲啟動時就顯示黑畫面。下次啟動遊戲時生效。</string>
+     <string name="game_auto">自動</string>
+     <string name="game_memory_the_game_s_and">記憶體：遊戲的和手機的</string>
++    <string name="game_frametime_graph">幀時間圖表</string>
+     <string name="game_build_tag">版本標籤</string>
+     <string name="game_battery_temperature_and_level">電池溫度和電量</string>
+     <string name="game_cpu_clock_caps">CPU 頻率上限</string>
 diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
 index a16e4f205..624065c00 100644
 --- a/android/app/src/main/res/values/strings.xml
@@ -728,6 +872,27 @@ index 5e413506a..63921b140 100644
      int ray_query, rt_store;
      uint32_t as_scratch_alignment;
      int int64;   // shaderInt64: 64-bit integers in shaders (vka_shader.c lib_words rewrites the modules that use them only for buffer addresses when the device has none)
+diff --git a/dm/gfx/vk_android/vka_abi_compat.h b/dm/gfx/vk_android/vka_abi_compat.h
+index 10e13fcbf..269cdcf17 100644
+--- a/dm/gfx/vk_android/vka_abi_compat.h
++++ b/dm/gfx/vk_android/vka_abi_compat.h
+@@ -14,12 +14,14 @@
+ 
+ // The host ABI the rows were checked against: when DMSH_VK_ABI moves, the table is not used (vka_abi_compat_of) until its rows are checked again against the new
+ // headers and this line is raised (the unit test t_android_shlib fails meanwhile)
+-#define VKA_ABI_COMPAT_FOR "33cfc5a2bc13"
++#define VKA_ABI_COMPAT_FOR "981b3ece738a"
+ // The rows' ABIs, space-separated, in the table's order: what the launcher reads (build.gradle NX_DMSH_VK_ABI_COMPAT, ShaderLibs.playable)
+-#define DMSH_VK_ABI_COMPAT "f0d3360606c1 7fc4672fdb74 2059ca1e9d54 4fbeb79f5ab7 228b73bd10f6 674db0a4ff79"
++#define DMSH_VK_ABI_COMPAT "33cfc5a2bc13 f0d3360606c1 7fc4672fdb74 2059ca1e9d54 4fbeb79f5ab7 228b73bd10f6 674db0a4ff79"
+ 
+ typedef struct { const char *abi; unsigned differs; } vka_abi_compat_row;
+ static const vka_abi_compat_row vka_abi_compat[] = {
++    // Before FoxStream v0.4 set-1 storage image / storage texel buffer pools (dmsh_abi_vk.h DMSH_VK_KIND_IMG_POOL / TBUF_POOL, bindings 2-3): additive only; older libraries never use bindings 2-3
++    {"33cfc5a2bc13", 0},
+     // Before domain-shader c0 storage buffer slots (dmsh_abi.h DMSH_C0_SSBO_DS): additive only; no library of that ABI uses DMSH_C0_SSBO_DS, every other convention is this host's
+     {"f0d3360606c1", 0},
+     // The previous entry format left first_store_count zero. Its compute modules keep the original stores.
 diff --git a/dm/gfx/vk_android/vka_bind.c b/dm/gfx/vk_android/vka_bind.c
 index 53447cfa9..34af3a748 100644
 --- a/dm/gfx/vk_android/vka_bind.c
@@ -2094,23 +2259,80 @@ index dfea6c754..96729c23b 100644
  
              block.Operations.AddBefore(node, new Operation(Instruction.MinimumU32, textureIndex, textureHandle, OperandHelper.Const(texturePoolLength - 1)));
  
+diff --git a/dm/tools/tests/test_android_shader_delta.py b/dm/tools/tests/test_android_shader_delta.py
+index c0e68b795..9e294ff71 100644
+--- a/dm/tools/tests/test_android_shader_delta.py
++++ b/dm/tools/tests/test_android_shader_delta.py
+@@ -443,7 +443,7 @@ class Abi(unittest.TestCase):
+             self.assertEqual(base, delta.abi_digest(), 'the digest of a copy is the digest')
+             a.write_text(a.read_text().replace('// The Vulkan shader library ABI', '/* a note */\n//   The   Vulkan shader library ABI, reflowed'))
+             self.assertEqual(delta.abi_digest((str(a), str(b))), base)
+-            a.write_text(a.read_text().replace('#define DMSH_VK_ABI_REV 1', '#define DMSH_VK_ABI_REV 2'))
++            a.write_text(re.sub(r'#define DMSH_VK_ABI_REV \d+', '#define DMSH_VK_ABI_REV 999', a.read_text()))
+             self.assertNotEqual(delta.abi_digest((str(a), str(b))), base, 'DMSH_VK_ABI_REV moves it')
+             shutil.copy(delta.ABI_VK, a); b.write_text(b.read_text() + '\n#define DMSH_SOMETHING_NEW 4\n')
+             self.assertNotEqual(delta.abi_digest((str(a), str(b))), base, 'dmsh_abi.h is part of it')
+diff --git a/docs/advanced_settings.tsv b/docs/advanced_settings.tsv
+index a73cfcec2..75a73d76f 100644
+--- a/docs/advanced_settings.tsv
++++ b/docs/advanced_settings.tsv
+@@ -1038,3 +1038,12 @@ DM_XV_FILE	developer	Diagnostics			text			both
+ DM_YAZ0_NATIVE	internal	Game			text			both						packer verification	
+ DM_YIELD_BACKOFF	developer	Game			text			both							
+ DM_ZBIC_LIB	developer	Diagnostics			text			both							
++DM_ER_FOLIAGE	developer	Graphics			text			both							
++DM_ER_HAZE	developer	Graphics			text			both							
++DM_ER_OCEAN	developer	Graphics			text			both							
++DM_ER_SHADER_MATH	developer	Graphics			text			both							
++DM_LSFG_BACTERIA	developer	Graphics			text			both							
++DM_LSFG_DSP_DIR	internal	Graphics			text			both						set by launcher for Hexagon NPU	
++DM_LSFG_HEXAGON	developer	Graphics			text			both							
++DM_ZEROFG	developer	Graphics			text			both							
++DM_ZEROPACER	developer	Graphics			text			both							
 diff --git a/docs/env_switches.tsv b/docs/env_switches.tsv
-index ff4efdf9a..3b2e4b7a6 100644
+index ff4efdf9a..7a46c7590 100644
 --- a/docs/env_switches.tsv
 +++ b/docs/env_switches.tsv
-@@ -1036,3 +1036,12 @@ DM_XV_FILE	path	File where the attachment validity ledger keeps the keys it disa
- DM_YAZ0_NATIVE	diagnostic	`0` runs the Python Yaz0 decoder for verification. The on-device packer uses the bundled C decoder by default.
- DM_YIELD_BACKOFF	switch	`0` turns off the yield back-off; `=<cap µs>[:<start µs>]` sets its sleep cap and the run of yields after which it starts (default 250:2000); invalid values use the full default
- DM_ZBIC_LIB	path	`=<library>` the ZBIC decoder libzbicdec (`dm/third_party/zstd-zbic`) that `dm/tools/nso.py` loads through ctypes for the segments of system 22.0.0+ modules, in place of `libzbicdec.so` on Android and of the zbic package elsewhere; one that does not load is an Error (the tests set it to a build of their own)
+@@ -1,4 +1,3 @@
+-name	class	meaning
+ DMSH_VK_ABSENT_FILE	path	a file of shader keys (one a line) the dump lacks, which `vk_android_build.py`'s vertex/pixel pair expansion leaves out (`vk_android_delta.py` `package_keys`); `pack_android.py` and the Android app write it
+ DMSH_VK_BATCH	switch	`=<n>` shaders per translator call in `vk_android_build.py` (default 64)
+ DMSH_VK_DELTA_FROM	path	older Android shader libraries a delta update of `vk_android_build.py` may keep entries of (paths separated by `:`; each a `dmsh_vk.lib`, a `v-<V>` folder or a folder of them; default the output's other `v-<V>` folders; the app passes the pack's `shaders/`)
+@@ -96,6 +95,10 @@ DM_ENTITLEMENTS	path	`=<plist>` gives a prepared Xcode project another entitleme
+ DM_ENV_FILE	path	`=<file>` makes `build_ipa.sh` bake its `KEY=VALUE` lines into the app as `dm/env.txt`, applied at boot; `Documents/env.txt` overrides them
+ DM_ENV_FILE_KEYS	switch	Set by the iOS app and the Mac launcher at launch to the space-separated names an env file set; the settings screen keeps those values and shows them greyed out
+ DM_ENV_LAUNCH_KEYS	switch	Set at launch by the Mac launcher (the launcher settings already in the environment) and the iOS app (every DM_* variable already in it) to the space-separated names; the settings screen keeps those values and shows them greyed out
 +DM_ER_FOLIAGE	switch	`1` permutes ELDEN RING foliage dithering samples per 2x2 cell on Adreno Turnip to break up vertical columns (`vka_er_foliage.h`)
 +DM_ER_HAZE	switch	`1` applies a soft density limit to ELDEN RING fog composite shader `0xf985710a48af7e9e` (`vka_er_haze.h`)
 +DM_ER_OCEAN	switch	`1` neutralizes ELDEN RING forward ocean surface clip plane on domain shader `0x1f71b2416f8ef09a`
 +DM_ER_SHADER_MATH	switch	`1` enables ELDEN RING SPIR-V stride and uniform vec4 component simplifications (`vka_er_stride.h`, `vka_er_spv.h`)
+ DM_EXEC_OUT	path	File `oe::ExecuteProgram` and `RequestToRelaunchApplication` record the next program in (4 bytes of index, then the launch parameters) before the program ends (`hle_oe.c`); the Android launcher sets it for every game and starts that program (`ProgramSwitch.java`)
+ DM_FASTBOOT	switch	`1` (test runs) sets the game profile's `fastboot_env` switches that are not set already: for Donkey Kong Bananza, A every 12 presented frames from the first one, `DM_MARK_DRAWS=3000` and `DM_MARK_KEYS_STOP=1`, so a run reaches the first level as fast as the game allows and logs when (android/TESTING.md, Fast test runs)
+ DM_FD_LOG	diagnostic	`=<seconds>` logs, every that many seconds, the number and kinds of file descriptors the process has open
+@@ -208,13 +211,16 @@ DM_LONGFRAME	diagnostic	`0` turns off the long-frame log (on by default), a line
+ DM_LONGFRAME_THREADS	diagnostic	`=<ms>` (Android, 250; `0` off, restart): a sampler thread reads every thread's run time that often, and a `[longframe]` line of a frame of 100 ms or more names the 3 busiest threads since the frame began
+ DM_LSFG	switch	`1` / `0` (Android, live, default 0) Lossless Scaling frame generation on or off; the launcher sets it from its Frame generation setting, `env.txt` overrides it; needs `DM_LSFG_DLL`
+ DM_LSFG_AUTOFLOW	switch	`=<pct>` (Android, live, default 25; `0` off) frame generation lowers its flow resolution a step of 25 points (not under 25 %) when its measured GPU time takes more than this share of the game's frame interval for 2 s, and raises it back (never above the setting) when a step up stays under 0.8 of it for 10 s; each step makes the chain again (log `flow A% -> B% (autoflow ...)`)
 +DM_LSFG_BACTERIA	switch	`1` enables BacterIA HUD protection when running LSFG on the Snapdragon Hexagon NPU (`lsfg_hex.c`)
+ DM_LSFG_CAP_HOLD	switch	`=<ms>` (Android, live, default 3000; `0` none) how long a new verdict of frame generation's refresh cap (generated frames that fit in the game's frame on the panel) must hold before it is taken; a lower one after a third of it. Without it the verdict flipped with the game's rate (generating slows a game whose speed follows its rate)
+ DM_LSFG_DLL	path	`=<file>` (Android, restart) the `Lossless.dll` frame generation loads its shaders from; the launcher sets it to its private copy; unset: frame generation is unavailable
 +DM_LSFG_DSP_DIR	path	Directory holding `libthorflow_skel.so` and cached parameter blobs for Snapdragon Hexagon NPU LSFG (`lsfg_hex.c`)
+ DM_LSFG_DUMP	switch	`=<n>` (live; set another value to dump again) the next n game frames that generate write the frame generation chain's images (inputs, flow input, motion fields) and their generated frames as PNGs into the DM_CTL folder, `lsfg-<count>-<name>.png`; each dump holds the present (diagnostic)
+ DM_LSFG_FIT	switch	`0` (Android, live, default 1) frame generation's chain keeps the size of the game's picture (the window texture's crop) when the screen shows it smaller; by default a picture shown smaller on both sides goes into the chain at the size it is shown at, and the generated frames have that size (`vka_framegen.c`, `vka_present_picture_size`)
+ DM_LSFG_FLOW	switch	`=<pct>` (Android, live, default 75) frame generation's motion estimation resolution in % (25-100; `0` auto, the game's own resolution); the launcher sets it
+ DM_LSFG_GEN_PREWAIT	switch	`0` / `1` (Android, live, default 1) use the game frame's timeline fence when presenting generated frames; 0 presents them without the fence (diagnostic)
+ DM_LSFG_GPUTIME	diagnostic	`0` (Android, live, default 1) no GPU timestamps around frame generation; with them, every 600 game frames that generate the log gets `frame generation: GPU <ms> a game frame on average`, the longest, the generated frames a game frame and the pass order (`DM_LSFG_SCHED`)
 +DM_LSFG_HEXAGON	switch	`1` allows LSFG 2x fixed-rate performance offload to Snapdragon Hexagon HVX DSP when `DM_LSFG_DSP_DIR` is set (`lsfg_hex.c`)
+ DM_LSFG_MIN_FPS	player	`=<fps>` (Android, live, default 30; 0 = none) for a game whose speed follows its measured frame rate (`fps_decouple`), frame generation only runs while the game itself stays at this frame rate or more; a game under it on its own (its rate without generated frames) generates while it keeps three quarters of that rate (lsfg_pacer.c lsfg_pacer_floor)
+ DM_LSFG_MULT	switch	`=<n>` (Android, live, default 2) frame generation's frames per game frame, 2 to 4; the launcher sets it (also with Native FG, for its LSFG fallback); the motion-vector engine always makes one (2x)
+ DM_LSFG_PACE_GAME	diagnostic	`0` (Android, live, on) frame generation as before: the game's frame interval measured on the present thread, and a game frame's images timed on the image before with no bound. On: the interval comes from the frames' own times (their last submission handed to the queue) and a frame's first image is timed at most one hold from now, so a present backlog cannot keep itself up (the latency grew and the game slowed)
+@@ -1036,3 +1042,6 @@ DM_XV_FILE	path	File where the attachment validity ledger keeps the keys it disa
+ DM_YAZ0_NATIVE	diagnostic	`0` runs the Python Yaz0 decoder for verification. The on-device packer uses the bundled C decoder by default.
+ DM_YIELD_BACKOFF	switch	`0` turns off the yield back-off; `=<cap µs>[:<start µs>]` sets its sleep cap and the run of yields after which it starts (default 250:2000); invalid values use the full default
+ DM_ZBIC_LIB	path	`=<library>` the ZBIC decoder libzbicdec (`dm/third_party/zstd-zbic`) that `dm/tools/nso.py` loads through ctypes for the segments of system 22.0.0+ modules, in place of `libzbicdec.so` on Android and of the zbic package elsewhere; one that does not load is an Error (the tests set it to a build of their own)
 +DM_ZEROFG	switch	`1` selects the built-in open-source ZeroFG 1.3.0 Vulkan 1.3 frame generator without requiring `Lossless.dll` (`lsfg/zero.cpp`)
 +DM_ZEROPACER	switch	`1` enables ZeroPacer display-timing scheduling with ZeroFG (`lsfg/zero.cpp`, default 1)
++name	class	meaning
 diff --git a/scripts/foxstream_sync.py b/scripts/foxstream_sync.py
 index 9d34c745c..9d4a08c1a 100644
 --- a/scripts/foxstream_sync.py
