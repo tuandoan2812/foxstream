@@ -9,7 +9,7 @@ on:
         default: "android"
         type: string
       game_scope:
-        description: "Phạm vi game (all = toàn bộ >300 game; switch2_fast = Switch 2 nhanh; personal_fast = danh sách riêng trong my_games.txt)"
+        description: "Phạm vi game (all = toàn bộ >390 game; switch2_fast = Switch 2 nhanh; personal_fast = danh sách riêng trong my_games.txt)"
         required: true
         default: "all"
         type: choice
@@ -35,7 +35,7 @@ on:
         default: ""
         type: string
       release_version:
-        description: "Phiên bản phát hành OTA (VD: 0.3.0 hoặc 0.3.0-preview). ĐỂ TRỐNG nếu chỉ muốn build APK Test"
+        description: "Phiên bản phát hành OTA (VD: 0.4.0-preview). ĐỂ TRỐNG nếu chỉ muốn build APK Test"
         required: false
         default: ""
         type: string
@@ -114,32 +114,47 @@ jobs:
             ~/.cache/ccache
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: foxstream-ccache-v2-${{ runner.os }}-${{ inputs.game_scope }}-${{ github.sha }}
+          key: foxstream-ccache-v4-${{ runner.os }}-${{ inputs.game_scope }}-${{ github.sha }}
           restore-keys: |
-            foxstream-ccache-v2-${{ runner.os }}-${{ inputs.game_scope }}-
-            foxstream-ccache-v2-${{ runner.os }}-all-
-            foxstream-ccache-v2-${{ runner.os }}-
+            foxstream-ccache-v4-${{ runner.os }}-${{ inputs.game_scope }}-
+            foxstream-ccache-v4-${{ runner.os }}-all-
+            foxstream-ccache-v4-${{ runner.os }}-
 
       - name: Cache On-Device Stage (/tmp/foxstage)
         id: cache-stage
         uses: actions/cache@v4
         with:
           path: /tmp/foxstage/stage
-          key: foxstage-v2-ndk30-${{ hashFiles('android/ondevice/**', 'dm/third_party/zstd-zbic/**', 'dm/gfx/tools/cra_unscramble.c', 'dm/gfx/tools/yaz0.c', 'dm/gfx/tools/dmsh_xlate_android/build_spirv_tools.sh') }}
+          key: foxstage-v4-ndk30-${{ hashFiles('android/ondevice/**', 'dm/third_party/zstd-zbic/**', 'dm/gfx/tools/cra_unscramble.c', 'dm/gfx/tools/yaz0.c', 'dm/gfx/tools/dmsh_xlate_android/build_spirv_tools.sh') }}
 
       - name: Prepare Online Dependencies (Mbed TLS & nghttp2)
         run: python3 scripts/fetch_online_deps.py
+
+      - name: Fetch Hexagon NPU LSFG DSP Skeleton (v0.2.2, SHA-256 Verified)
+        run: |
+          set -euo pipefail
+          SKEL_DIR="android/app/src/main/assets/lsfg"
+          SKEL_FILE="$SKEL_DIR/libthorflow_skel.so"
+          SKEL_URL="https://github.com/daniel-h-0/lsfg-hexagon/releases/download/v0.2.2/libthorflow_skel.so"
+          SKEL_SHA="ad59bdfded60484eb8ea1eecf1bc043fa0bb38a4f1bbadf2fef9c8660cdda772"
+          mkdir -p "$SKEL_DIR"
+          if [ ! -f "$SKEL_FILE" ] || [ "$(sha256sum "$SKEL_FILE" | awk '{print $1}')" != "$SKEL_SHA" ]; then
+            echo "=== Downloading libthorflow_skel.so (lsfg-hexagon v0.2.2) ==="
+            curl -fL --retry 3 --retry-delay 2 -o "$SKEL_FILE" "$SKEL_URL"
+            echo "$SKEL_SHA  $SKEL_FILE" | sha256sum -c -
+          fi
+          ls -lh "$SKEL_FILE"
 
       - name: Build or Refresh On-Device Packer Stage
         run: |
           set -euo pipefail
           if [ "${{ steps.cache-stage.outputs.cache-hit }}" != "true" ]; then
-            echo "=== Building full /tmp/foxstage/stage (NDK 30 + native C Yaz0) ==="
+            echo "=== Building full /tmp/foxstage/stage (NDK 30 + native C Yaz0 + v0.4 libdmsh_xlate.so) ==="
             zsh android/ondevice/build.sh /tmp/foxstage all
           else
             echo "=== Stage cache hit! Checking libdmsh_xlate.so freshness ==="
             if ! python3 dm/gfx/tools/xlate_tree.py --check-lib /tmp/foxstage/stage/lib/libdmsh_xlate.so; then
-              echo "=== Rebuilding libdmsh_xlate.so for updated translator tree ==="
+              echo "=== Rebuilding libdmsh_xlate.so for updated v0.4 translator tree ==="
               zsh dm/gfx/tools/dmsh_xlate_android/build.sh /tmp/foxstage/xlate lib
               cp /tmp/foxstage/xlate/lib/libdmsh_xlate.so /tmp/foxstage/stage/lib/
               python3 dm/gfx/tools/xlate_tree.py --check-lib /tmp/foxstage/stage/lib/libdmsh_xlate.so
@@ -147,7 +162,7 @@ jobs:
           fi
           rm -rf dm/gfx/tools/dmsh_xlate_android/obj
 
-      - name: Build FoxStream APK (Persistent Signing, Peanuts Core & Fox UI)
+      - name: Build FoxStream APK (Independent v0.4, Persistent Signing & Fox UI)
         env:
           CMAKE_C_COMPILER_LAUNCHER: ccache
           CMAKE_CXX_COMPILER_LAUNCHER: ccache
@@ -167,6 +182,11 @@ jobs:
           set -euo pipefail
           ccache -z || true
 
+          # Kiểm tra toàn vẹn ABI & chuỗi shader v0.4 trước khi build
+          if [ -f scripts/fox_chain_verify.py ]; then
+            python3 scripts/fox_chain_verify.py
+          fi
+
           # Áp dụng chủ đề Cáo & kiểm tra branding trước khi đóng gói
           python3 scripts/foxstream_sync.py --rebrand --theme "$UI_THEME"
           if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
@@ -178,7 +198,7 @@ jobs:
           GRADLE_ARGS=("-PnxPackStage=/tmp/foxstage/stage")
           GAMES_ARG=$(python3 scripts/foxstream_sync.py --print-games "$SCOPE" --extra-games "$EXTRA_GAMES")
           GAME_COUNT=$(echo "$GAMES_ARG" | tr ',' '\n' | grep -c . || true)
-          echo "=== Building FoxStream APK with $GAME_COUNT game profiles (scope=$SCOPE, theme=$UI_THEME) ==="
+          echo "=== Building FoxStream v0.4 APK with $GAME_COUNT game profiles (scope=$SCOPE, theme=$UI_THEME) ==="
           GRADLE_ARGS+=("-PnxGames=$GAMES_ARG")
 
           # Cố định debug.keystore cho các bản APK Test để luôn cài đè mượt trên điện thoại không cần gỡ bản cũ
@@ -206,7 +226,7 @@ jobs:
                 echo "=== Ký APK Release cố định từ FOXSTREAM_SIGN_SECRET ==="
                 REL_SEED="$FOX_SECRET"
               else
-                echo "::warning::Chưa đặt Secret FOXSTREAM_SIGN_SECRET — tạm dùng khoá tự sinh theo tên kho. Hãy thêm Secret FOXSTREAM_SIGN_SECRET (nhập 1 mật khẩu bất kỳ) trong Settings > Secrets > Actions để bảo mật chữ ký riêng!"
+                echo "::warning::Chưa đặt Secret FOXSTREAM_SIGN_SECRET — tạm dùng khoá tự sinh theo tên kho."
                 REL_SEED="foxstream-default-live-seed:${GITHUB_REPOSITORY}:${GITHUB_REPOSITORY_OWNER_ID:-2812}"
               fi
               export NX_SIGN_STORE="/tmp/foxstream-release.p12"
@@ -291,7 +311,7 @@ jobs:
           fi
 
           NOTES_FILE=$(mktemp)
-          printf "## FoxStream %s\nCài đè trực tiếp lên bản FoxStream cũ hoặc cập nhật ngay trong mục **Settings › Updates** của ứng dụng (giữ nguyên toàn bộ Save, Pack game và Driver).\n\n- Nhánh nguồn: \`%s\` (\`%s\`)\n- Phạm vi game: \`%s\`\n- Chủ đề giao diện: \`%s\`\n- Tích hợp Peanuts Core Nhóm 1: Import NSP/XCI/NSZ/XCZ trên máy, Yaz0 C bản địa, Incremental Shader Reuse, Audio Sync & KGSL GPU Floor.\n- GPU Driver khuyên dùng: mở **GPU Driver › Install… › Download…** và chọn mục đầu tiên **FoxStream Custom Turnip A8xx (tuandoan2812)**.\n\nUpdate type: %s\n" \
+          printf "## FoxStream %s (Independent v0.4 Core)\nCài đè trực tiếp lên bản FoxStream cũ hoặc cập nhật ngay trong **Settings › Updates** (giữ nguyên toàn bộ Save, Pack game và Driver).\n\n- **Layer 3+4 Shader Engine**: Hỗ trợ Ampere 0xf97/0xf9b, SURED.S32, Dynamic Storage Image & Texel Buffer Pool Set-1 (Stellar Blade dịch đạt 100%% compute shader / 0 lỗi spirv-val).\n- **ELDEN RING Tarnished Edition**: Tự động vá lá cây + sương mù cho Turnip Adreno 740/830/840 + chặn crash skip cutscene Melina.\n- **Frame Generation 4 chế độ**: Off, Native FG, **ZeroFG 1.3.0 + ZeroPacer** (không cần DLL), và **LSFG GPU / Hexagon NPU (v0.2.2) + BacterIA**.\n- **Peanuts Core mở rộng**: LAN/Link Play Co-op (\`pokopia-coop\`), đồ thị Frametime trực tiếp trong Vulkan HUD, và ARM64 Code-Write Cheats an toàn trên Android.\n- Nhánh nguồn: \`%s\` (\`%s\`) · Phạm vi: \`%s\` · Theme: \`%s\`\n\nUpdate type: %s\n" \
             "$TAG" "$BUILD_REF" "${GITHUB_SHA:0:10}" "$GAME_SCOPE" "$UI_THEME" "$EFFECTIVE_KIND" > "$NOTES_FILE"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
