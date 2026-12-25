@@ -673,9 +673,10 @@ final class ShaderLibs {
      */
     static List<String> selection(File profile) throws IOException {
         File seen = new File(profile, SELECTED);
-        if (!seen.isFile()) return null;
+        File mapFile = new File(profile, "shader_map.tsv");
+        if (!seen.isFile() || !mapFile.isFile()) return null;
         Set<String> map = new HashSet<>();
-        for (String l : Files.readAllLines(new File(profile, "shader_map.tsv").toPath(), StandardCharsets.UTF_8)) {
+        for (String l : Files.readAllLines(mapFile.toPath(), StandardCharsets.UTF_8)) {
             if (l.isEmpty() || l.startsWith("#") || l.startsWith("package\t")) continue;
             String[] c = l.split("\t", 5);
             if (c.length > 3) map.add(c[3]);

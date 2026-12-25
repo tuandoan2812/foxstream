@@ -715,15 +715,19 @@ def table_lines(path):
     with open(path, encoding='utf-8') as f: return [l for l in f.read().splitlines() if not l.startswith('#')]
 
 
-def selected_keys(profile_dir):
+def selected_keys(profile_dir, split_dir=None):
     """The shaders the phone's shaders step builds for a profile with a selected set (shader_seen.tsv): its keys that the map has, sorted, each once, as
     ShaderLibs.selection reads them (the map's column 4 of every row but comments and the header); None without a shader_seen.tsv (the whole map). vk_android_build.py
     adds the pixel shaders paired with them. The profile's manifest (vk_delta.tsv) holds exactly that set (vk_android_delta.phone_keys), so a build of the whole map
     reuses nothing outside it from an older library and translates every other shader (Pokopia: 123,000 of its 131,426, about 6 hours on a Mac, at each new version)"""
     seen = Path(profile_dir) / 'shader_seen.tsv'
     if not seen.is_file(): return None
+    map_path = Path(profile_dir) / 'shader_map.tsv'
+    if not map_path.is_file() and split_dir is not None:
+        map_path = Path(split_dir) / 'shader_map.tsv'
+    if not map_path.is_file(): return None
     import vk_android_delta
-    with open(Path(profile_dir) / 'shader_map.tsv', encoding='utf-8') as f:
+    with open(map_path, encoding='utf-8') as f:
         keys = {c[3] for c in (l.rstrip('\n').split('\t', 4) for l in f if l.strip() and not l.startswith('#') and not l.startswith('package\t')) if len(c) > 3}
     return vk_android_delta.selection(seen.read_text(encoding='utf-8'), keys)
 
@@ -949,7 +953,7 @@ def pack_shaders(a, g, work, out, vdir, parts=None, aoc=()):
             env['DMSH_VK_REQUIRE_ALL'] = '0'
             keys = None
         else:
-            keys = selected_keys(g.dir)   # a profile with a selected set (shader_seen.tsv): only its shaders, as the phone builds them (PackService, ShaderLibs.selection)
+            keys = selected_keys(g.dir, pkg.parent)   # a profile with a selected set (shader_seen.tsv): only its shaders, as the phone builds them (PackService, ShaderLibs.selection)
         if keys is not None:
             if not keys: raise Error(f'the profile\'s shader_seen.tsv names none of the shaders of its shader_map.tsv')
             print(f'shaders: the profile selects {len(keys):,} shaders (shader_seen.tsv) and the pixel shaders paired with them, as the phone builds', flush=True)
