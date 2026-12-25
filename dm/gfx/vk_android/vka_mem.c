@@ -689,7 +689,11 @@ static int detach(int i, segvec *v) {   // caller holds g_pl and g_rw for writin
 _Atomic uint32_t vka_seg_gen;   // bumped whenever a segment's buffer is destroyed: views made over segment buffers (vka_tbuf.c) are made again
 static void seg_free(const seg_t *s, int waited, uint64_t fence) {
     atomic_fetch_add(&vka_seg_gen, 1);
-    if (waited) { if (s->fd_alias) vk.vkUnmapMemory(V.dev, s->mem); vk.vkDestroyBuffer(V.dev, s->buf, NULL); vk.vkFreeMemory(V.dev, s->mem, NULL); return; }
+    if (waited) {
+        vka_tbuf_drop_buf(s->buf, (uint64_t)s->lo, (uint64_t)s->hi);
+        if (s->fd_alias) vk.vkUnmapMemory(V.dev, s->mem);
+        vk.vkDestroyBuffer(V.dev, s->buf, NULL); vk.vkFreeMemory(V.dev, s->mem, NULL); return;
+    }
     static _Atomic int nk; if (atomic_fetch_add(&nk, 1) < 8) VRED("giving back pool memory %#lx+%#zx: the GPU is not known to be done with it (fence %llu%s): its Vulkan memory is kept, not freed",
                                                                (unsigned long)s->lo, (size_t)(s->hi - s->lo), (unsigned long long)fence, vka_hung() ? ", GPU hang" : " not reached in the hang time");
 }
@@ -1423,7 +1427,7 @@ static int join(int k0, int k1) {
     // The old memory freed before the new is mapped over its range: the Adreno driver's vkFreeMemory takes the placed range down even after an unmap with
     // VK_MEMORY_UNMAP_RESERVE_BIT_EXT (unplace), so freed later it would take the new map down. The queue is idle: nothing on the GPU uses it
     atomic_fetch_add(&vka_seg_gen, 1);   // (views over the old buffers are made again, vka_tbuf.c)
-    for (int i = 0; i < cnt; i++) { unmap_placed(old[i].mem); vk.vkDestroyBuffer(V.dev, old[i].buf, NULL); vk.vkFreeMemory(V.dev, old[i].mem, NULL); }
+    for (int i = 0; i < cnt; i++) { vka_tbuf_drop_buf(old[i].buf, (uint64_t)old[i].lo, (uint64_t)old[i].hi); unmap_placed(old[i].mem); vk.vkDestroyBuffer(V.dev, old[i].buf, NULL); vk.vkFreeMemory(V.dev, old[i].mem, NULL); }
     sw_hole_check(lo, n, 1, "joining pool memory");
     int ok = 0;
     for (int t = 0; t < 2 && !ok; t++) {
@@ -1528,11 +1532,28 @@ static uint64_t g_join_idle_ns;
 void vka_mem_join_stats(uint64_t *idle_ns) { *idle_ns = g_join_idle_ns; }
 // At the start of a submission (vka_rp_sub_begin, the replay thread; nothing recorded is held back there): the joins the asks queued (Joining parts). The queue is
 // waited idle once for all of them. A pool being placed (lazy 2) keeps its joins for the next submission; one finalized or placed whole since drops them
+// Cross-pool contiguous segment join requests (e.g. a buffer texture straddling two adjacent placed memory pools, Stellar Blade 0x4a0fc58a00)
+enum { MAX_SJOIN = 16 };
+typedef struct { uintptr_t a, e; } sjoin_t;
+static sjoin_t g_sjoin[MAX_SJOIN];
+static int g_nsjoin;
+static _Atomic int g_sjoin_n;
+void vka_mem_join_span(uint64_t addr, uint64_t len) {
+    if (!len || !join_cap()) return;
+    uintptr_t a = (uintptr_t)addr, e = (uintptr_t)(addr + len);
+    if (e <= a) return;
+    pthread_mutex_lock(&g_pmu);
+    for (int i = 0; i < g_nsjoin; i++) if (g_sjoin[i].a <= a && g_sjoin[i].e >= e) { pthread_mutex_unlock(&g_pmu); return; }
+    if (g_nsjoin < MAX_SJOIN) { g_sjoin[g_nsjoin++] = (sjoin_t){a, e}; atomic_store(&g_sjoin_n, g_nsjoin); }
+    pthread_mutex_unlock(&g_pmu);
+}
+
 void vka_mem_join_due(void) {
     int has_join = atomic_load_explicit(&g_join_n, memory_order_relaxed);
+    int has_sjoin = atomic_load_explicit(&g_sjoin_n, memory_order_relaxed);
     int has_contig = contiguous_segs_due();
-    if (!has_join && !has_contig) return;
-    if (has_join) {
+    if (!has_join && !has_sjoin && !has_contig) return;
+    if (has_join && !has_sjoin) {
         pthread_mutex_lock(&g_pmu);
         int any = 0;
         for (int j = 0; j < g_njoin && !any; j++) for (int i = 0; i < g_npool; i++) if (g_pool[i].id == g_join[j].id && g_pool[i].lazy == 1) { any = 1; break; }
@@ -1615,6 +1636,30 @@ void vka_mem_join_due(void) {
             VRED("memory pool %#lx+%#llx: %#lx+%#lx (%s) lies across %d of its parts, %#lx+%#lx, which are not joined (%s): lookups over the whole range fail (draws that need it in one piece are skipped)",
                  (unsigned long)pe.mem, (unsigned long long)pe.size, (unsigned long)q.a, (unsigned long)(q.e - q.a), q.why, c, (unsigned long)jlo, (unsigned long)(jhi - jlo),
                  alias ? "placed and exported-alias parts mixed" : jhi - jlo > join_cap() ? "more than DM_VK_PLACE_JOIN_MB" : (V.max_alloc && jhi - jlo > V.max_alloc) ? "more than one allocation can be" : "the join failed");
+    }
+    if (atomic_load_explicit(&g_sjoin_n, memory_order_relaxed)) {
+        sjoin_t sq[MAX_SJOIN]; int nsq = 0;
+        pthread_mutex_lock(&g_pmu);
+        nsq = g_nsjoin; memcpy(sq, g_sjoin, (size_t)nsq * sizeof sq[0]);
+        g_nsjoin = 0; atomic_store(&g_sjoin_n, 0);
+        pthread_mutex_unlock(&g_pmu);
+        pthread_mutex_lock(&g_pl);
+        for (int s = 0; s < nsq; s++) {
+            int k0 = 0, k1 = 0, c = vkp_join(g_sg, sizeof *g_sg, g_nsg, sq[s].a, sq[s].e, &k0, &k1);
+            if (c <= 1) continue;
+            uintptr_t jlo = g_sg[k0].lo, jhi = g_sg[k1].hi;
+            int nalias = 0; for (int k = k0; k <= k1; k++) nalias += g_sg[k].fd_alias;
+            int alias = nalias && nalias != c;
+            int fits = jhi - jlo <= join_cap() && (!V.max_alloc || jhi - jlo <= V.max_alloc);
+            if (!alias && fits) {
+                int ok = nalias ? join_alias(k0, k1) : join(k0, k1);
+                static uint64_t n_sj;
+                if (ok && (++n_sj <= 16 || !(n_sj & 63)))
+                    VLOG("placed memory span-joined: %d contiguous segments into %#lx+%#lx for buffer texture %#lx+%#lx (total: %llu)",
+                         c, (unsigned long)jlo, (unsigned long)(jhi - jlo), (unsigned long)sq[s].a, (unsigned long)(sq[s].e - sq[s].a), (unsigned long long)n_sj);
+            }
+        }
+        pthread_mutex_unlock(&g_pl);
     }
     if (contiguous_segs_due()) {
         pthread_mutex_lock(&g_pl);

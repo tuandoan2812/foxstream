@@ -3342,7 +3342,7 @@ static samp_par *g_sreg; static int g_nsreg;
 static int *g_sdirty; static int g_nsd, g_sdcap;
 static uint8_t *g_sdflag;
 static VkDescriptorSetLayout g_dsl; static VkDescriptorPool g_dpool; static VkDescriptorSet g_set;
-static uint32_t g_ntex_slots, g_nsamp_slots, g_nimg_slots, g_ntbuf_slots;
+static uint32_t g_ntex_slots, g_nsamp_slots, g_nimg_slots, g_ntbuf_slots, g_ntbuf_u32_slots;
 typedef struct { samp_par p; VkSampler s[3]; } samp_ent; static samp_ent *g_samp; static int g_nsamp;
 static VkSampler (*g_sres)[3]; static int g_nsres;   // the sampler of each registered ID, found once per registration (sampler_of searches every distinct sampler)
 static VkImageView g_null_view;
@@ -3450,7 +3450,7 @@ static void pfb_hit(int id, uint64_t frame, uint64_t fence) {
     g_pfb_hits++;
     smap_ent *se = map_get(e->t.serial); vka_img *im = se ? se->im : NULL;
     if (im) { if (im->last_frame < frame) im->last_frame = frame; if (im->last_fence < fence) im->last_fence = fence; }
-    if (im && !(g_pfb_st[id] & PFB_NULL)) return;   // (its slot names its image)
+    if ((im || (g_tisbuf && atomic_load_explicit(&g_tisbuf[id], memory_order_relaxed))) && !(g_pfb_st[id] & PFB_NULL)) return;   // (its slot names its image or 2D buffer-texture copy)
     if (!(g_pfb_st[id] & PFB_WANT)) { g_pfb_st[id] |= PFB_WANT; g_pfb_wants++; }
     dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, 1 << 20, id);
 }
@@ -3499,22 +3499,28 @@ static void bindless_init(void) {
     g_nsamp_slots = MIN((uint32_t)VKA_ENV("DM_VK_SAMP_SLOTS", 4096 * 4), HEAD(MIN(p12.maxDescriptorSetUpdateAfterBindSamplers, p12.maxPerStageDescriptorUpdateAfterBindSamplers)));
     uint32_t stor_cap = HEAD(MIN(p12.maxDescriptorSetUpdateAfterBindStorageImages, p12.maxPerStageDescriptorUpdateAfterBindStorageImages));
     if (V.uab_img && V.uab_tbuf) {
-        g_nimg_slots = MIN(1u << 16, stor_cap / 2);
-        g_ntbuf_slots = MIN(1u << 16, stor_cap / 2);
+        uint32_t per = stor_cap / 3;
+        g_nimg_slots = MIN(1u << 16, per);
+        g_ntbuf_slots = MIN(1u << 16, per);
+        g_ntbuf_u32_slots = MIN(1u << 16, per);
     } else if (V.uab_img) {
         g_nimg_slots = MIN(1u << 16, stor_cap);
         g_ntbuf_slots = 0;
+        g_ntbuf_u32_slots = 0;
     } else {
         g_nimg_slots = 0;
         g_ntbuf_slots = 0;
+        g_ntbuf_u32_slots = 0;
     }
 #undef HEAD
 #undef MIN
-    VkDescriptorSetLayoutBinding b[4] = {{0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, g_ntex_slots, VK_SHADER_STAGE_ALL, NULL}, {1, VK_DESCRIPTOR_TYPE_SAMPLER, g_nsamp_slots, VK_SHADER_STAGE_ALL, NULL},
-                                         {2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, g_nimg_slots, VK_SHADER_STAGE_ALL, NULL}, {3, VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, g_ntbuf_slots, VK_SHADER_STAGE_ALL, NULL}};
-    VkDescriptorBindingFlags bf = VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT, bfs[4] = {bf, bf, bf, bf};
-    VkDescriptorPoolSize ps[4] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, g_ntex_slots}, {VK_DESCRIPTOR_TYPE_SAMPLER, g_nsamp_slots}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, g_nimg_slots}, {VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, g_ntbuf_slots}};
-    uint32_t nb = g_nimg_slots ? (g_ntbuf_slots ? 4 : 3) : 2;
+    VkDescriptorSetLayoutBinding b[5] = {{0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, g_ntex_slots, VK_SHADER_STAGE_ALL, NULL}, {1, VK_DESCRIPTOR_TYPE_SAMPLER, g_nsamp_slots, VK_SHADER_STAGE_ALL, NULL},
+                                         {2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, g_nimg_slots, VK_SHADER_STAGE_ALL, NULL}, {3, VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, g_ntbuf_slots, VK_SHADER_STAGE_ALL, NULL},
+                                         {4, VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, g_ntbuf_u32_slots, VK_SHADER_STAGE_ALL, NULL}};
+    VkDescriptorBindingFlags bf = VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT, bfs[5] = {bf, bf, bf, bf, bf};
+    VkDescriptorPoolSize ps[5] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, g_ntex_slots}, {VK_DESCRIPTOR_TYPE_SAMPLER, g_nsamp_slots}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, g_nimg_slots},
+                                  {VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, g_ntbuf_slots}, {VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, g_ntbuf_u32_slots}};
+    uint32_t nb = g_nimg_slots ? (g_ntbuf_slots ? (g_ntbuf_u32_slots ? 5 : 4) : 3) : 2;
     int pfb = pfb_avail();   // (the pool reads' bitmap has a set of its own, made with it: "Texture pool reads")
     VkDescriptorSetLayoutBindingFlagsCreateInfo bfi = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO, .bindingCount = nb, .pBindingFlags = bfs};
     VkDescriptorSetLayoutCreateInfo li = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .pNext = &bfi, .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT, .bindingCount = nb, .pBindings = b};
@@ -3522,8 +3528,8 @@ static void bindless_init(void) {
     VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorSetCount = 1, .pSetLayouts = &g_dsl};
     VkResult r;
     if ((r = vk.vkCreateDescriptorSetLayout(V.dev, &li, NULL, &g_dsl)) || (r = vk.vkCreateDescriptorPool(V.dev, &pi, NULL, &g_dpool)) || ((ai.descriptorPool = g_dpool), (r = vk.vkAllocateDescriptorSets(V.dev, &ai, &g_set)))) {
-        VRED("bindless set (%u textures, %u samplers, %u images, %u texel buffers): %d", g_ntex_slots, g_nsamp_slots, g_nimg_slots, g_ntbuf_slots, r); g_set = VK_NULL_HANDLE; return; }
-    VLOG("bindless tables: %u textures, %u samplers, %u images, %u texel buffers (update after bind)%s", g_ntex_slots, g_nsamp_slots, g_nimg_slots, g_ntbuf_slots, pfb ? "; the pool reads' bitmap in a set of its own" : "");
+        VRED("bindless set (%u textures, %u samplers, %u images, %u+%u texel buffers): %d", g_ntex_slots, g_nsamp_slots, g_nimg_slots, g_ntbuf_slots, g_ntbuf_u32_slots, r); g_set = VK_NULL_HANDLE; return; }
+    VLOG("bindless tables: %u textures, %u samplers, %u images, %u+%u texel buffers (update after bind)%s", g_ntex_slots, g_nsamp_slots, g_nimg_slots, g_ntbuf_slots, g_ntbuf_u32_slots, pfb ? "; the pool reads' bitmap in a set of its own" : "");
 }
 VkDescriptorSet vka_bindless_set(void) { return g_set; }
 VkDescriptorSetLayout vka_bindless_layout(void) { return g_dsl; }
@@ -3865,12 +3871,12 @@ static void write_tex(int id, VkCommandBuffer cb, uint64_t fence, VkWriteDescrip
 // type, format and range: what write_tex writes at a submission's start), written only when it changes (a first image, an image made again); a binding's own view goes
 // only into that draw's descriptors. g_sv: the view each slot was last written with and its image's serial (under g_tmu; a view handle may be reused once its image is
 // gone, a serial never is). DM_VK_POOL_SLOT_BIND=1 (live) writes the binding's view as before
-static vkps g_sv[4];   // bindings 0 (sampled), 2 (images), and 3 (storage texel buffers) (vka_poolslot.h)
+static vkps g_sv[5];   // bindings 0 (sampled), 2 (images), 3 (float/native tbuf_pool), and 4 (uint/sint atomic tbuf_u32_pool) (vka_poolslot.h)
 static uint64_t g_slot_bindw;   // slots written with a binding's own view (DM_VK_POOL_SLOT_BIND=1)
-void vka_tex_slot_counts(uint64_t *writes, uint64_t *changes) { pthread_mutex_lock(&g_tmu); *writes = g_sv[0].writes + g_sv[2].writes + g_sv[3].writes; *changes = g_sv[0].changes + g_sv[2].changes + g_sv[3].changes; pthread_mutex_unlock(&g_tmu); }
+void vka_tex_slot_counts(uint64_t *writes, uint64_t *changes) { pthread_mutex_lock(&g_tmu); *writes = g_sv[0].writes + g_sv[2].writes + g_sv[3].writes + g_sv[4].writes; *changes = g_sv[0].changes + g_sv[2].changes + g_sv[3].changes + g_sv[4].changes; pthread_mutex_unlock(&g_tmu); }
 // Slot id of binding b will hold v: 1 = write it (another view than it holds, or not known yet), 0 = it holds v already. why: 1 a binding, 2 a submission's start
 static int slot_put_locked(int b, int id, VkImageView v, uint64_t serial, int why) {
-    if (b < 0 || b > 3 || id <= 0 || !v) return v != VK_NULL_HANDLE;
+    if (b < 0 || b > 4 || id <= 0 || !v) return v != VK_NULL_HANDLE;
     const void *old = NULL;
     if (!vkps_put(&g_sv[b], (uint32_t)id, (const void *)v, serial, &old)) return 0;
     if (old) vka_qtrace(QT_SLOT, (uint64_t)why, 0, (uint64_t)(uintptr_t)old, (uint32_t)b, (uint32_t)id, 0, 0, (const volatile void *)v);
@@ -4560,24 +4566,108 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {
     }
     nvn_pool_use(0);   // (write_tex takes it again for each ID, after letting g_tmu go: never twice on one thread)
     if (!g_set) { g_ntd = g_nsd = 0; if (g_tdflag) memset(g_tdflag, 0, 1 << 20); if (g_sdflag) memset(g_sdflag, 0, 4096 * 4); pthread_mutex_unlock(&g_tmu); return; }
+    // Re-dirty any set-1 tbuf_pool slots whose backing VkBufferView was retired by vka_tbuf_drop_buf or LRU eviction,
+    // and reset any set-1 tex_pool slots whose 2D buffer texture copy was evicted from vka_tbuf's image cache.
+    uint64_t dlo[64], dhi[64]; int dall = 0, ndrop = 0; int eids[64], nevict = 0;
+    pthread_mutex_unlock(&g_tmu);
+    ndrop = vka_tbuf_take_drops(dlo, dhi, 64, &dall);
+    nevict = vka_tbuf_take_evicted_ids(eids, 64);
+    pthread_mutex_lock(&g_tmu);
+    if ((dall || ndrop > 0) && g_tisbuf && g_ntbuf_slots) {
+        int lim = g_gpu_end < (int)g_ntbuf_slots ? g_gpu_end : (int)g_ntbuf_slots;
+        for (int tid = 1; tid < lim; tid++) {
+            if (!atomic_load_explicit(&g_tisbuf[tid], memory_order_relaxed)) continue;
+            const treg_ent *te = treg_lookup(tid);
+            if (!te->t.serial || !te->t.mem) continue;
+            int hit = dall;
+            if (!hit) {
+                uint64_t a = (uint64_t)(uintptr_t)te->t.mem;
+                int fmt_id = te->has_v && te->v.set_format ? te->v.format : te->t.d.format;
+                vka_fmt tf; uint64_t b = a + (vka_fmt_of(fmt_id, &tf) ? (uint64_t)te->t.d.width * tf.bpb : 4ull);
+                for (int j = 0; j < ndrop; j++) if (a < dhi[j] && dlo[j] < b) { hit = 1; break; }
+            }
+            if (hit) {
+                if ((uint32_t)tid < g_sv[DMSH_VK_POOL_TBUF_BINDING].n) g_sv[DMSH_VK_POOL_TBUF_BINDING].e[tid] = (vkps_ent){NULL, 0};
+                if ((uint32_t)tid < g_sv[DMSH_VK_POOL_TBUF_U32_BINDING].n) g_sv[DMSH_VK_POOL_TBUF_U32_BINDING].e[tid] = (vkps_ent){NULL, 0};
+                dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, 1 << 20, tid);
+            }
+        }
+    }
     enum { BATCH = 64 }; VkWriteDescriptorSet w[BATCH]; VkDescriptorImageInfo ii[BATCH]; VkBufferView bv[BATCH]; int nw = 0;
+    for (int i = 0; i < nevict; i++) {
+        int eid = eids[i];
+        if (eid > 0 && (uint32_t)eid < g_ntex_slots) {
+            if (g_pfb_st) g_pfb_st[eid] |= PFB_NULL;
+            if (g_null_view && slot_put_locked(0, eid, g_null_view, 0, 2)) {
+                ii[nw] = (VkDescriptorImageInfo){VK_NULL_HANDLE, g_null_view, VK_IMAGE_LAYOUT_GENERAL};
+                w[nw] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_set, .dstBinding = 0, .dstArrayElement = (uint32_t)eid, .descriptorCount = 1,
+                                               .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .pImageInfo = &ii[nw]};
+                if (++nw == BATCH) { vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL); nw = 0; }
+            }
+        }
+    }
     for (int k = 0; k < g_ntd; k++) {
         int id = g_tdirty[k]; g_tdflag[id] = 0;
         const treg_ent *te = treg_lookup(id);
         int is_buf = te->t.serial && (te->has_v && te->v.set_target ? te->v.target : te->t.d.target) == NVN_TEXTURE_TARGET_BUFFER;
         if (is_buf) {
-            if (g_ntbuf_slots && id > 0 && id < (int)g_ntbuf_slots && !treg_dead(id, te)) {
+            int dead = treg_dead(id, te);
+            int want_tex = g_pfb_st && (g_pfb_st[id] & PFB_WANT);
+            int had_tex = (uint32_t)id < g_sv[0].n && g_sv[0].e[id].v && g_sv[0].e[id].v != g_null_view;
+            if (want_tex) g_pfb_st[id] &= (uint8_t)~PFB_WANT;
+            if (!dead) {
                 int fmt_id = te->has_v && te->v.set_format ? te->v.format : te->t.d.format;
                 uint64_t ser = te->t.serial;
-                vka_fmt tf; int want = 1;
-                if (vka_fmt_of(fmt_id, &tf)) want = tf.kind == 2 ? 2 : tf.bpb == 4 ? 1 : tf.kind;
+                vka_fmt tf; int has_fmt = vka_fmt_of(fmt_id, &tf);
+                int want_nat = has_fmt ? tf.kind : 0;
+                int want_u32 = has_fmt ? (tf.kind == 2 ? 2 : 1) : 1;
+                int can_u32 = has_fmt && (tf.bpb == 1 || tf.bpb == 2 || tf.bpb == 4 || tf.bpb == 8 || tf.bpb == 16);
+                int need_nat = has_fmt && g_ntbuf_slots && id > 0 && id < (int)g_ntbuf_slots;
+                int need_u32 = can_u32 && g_ntbuf_u32_slots && id > 0 && id < (int)g_ntbuf_u32_slots;
+                int need_2d = (want_tex || had_tex || (!g_pfb_st && VKA_ENV("DM_VK_EAGER_TEX", 0))) && id > 0 && id < (int)g_ntex_slots;
                 pthread_mutex_unlock(&g_tmu);
-                VkBufferView tbv = vka_tbuf_view(id, 1, want, 0, 0, 0, NULL);
+                VkBufferView tbv_nat = need_nat ? vka_tbuf_view(id, 1, want_nat, 0, 0, 0, NULL) : VK_NULL_HANDLE;
+                VkBufferView tbv_u32 = need_u32 ? (want_u32 == want_nat && tbv_nat ? tbv_nat : vka_tbuf_view(id, 1, want_u32, 0, 0, 0, NULL)) : VK_NULL_HANDLE;
+                VkImageView iv_2d = need_2d ? vka_tbuf_pool_2d(id, cb) : VK_NULL_HANDLE;
                 pthread_mutex_lock(&g_tmu);
-                if (tbv && slot_put_locked(DMSH_VK_POOL_TBUF_BINDING, id, (VkImageView)(uintptr_t)tbv, ser, 2)) {
-                    bv[nw] = tbv;
+                if (tbv_nat && slot_put_locked(DMSH_VK_POOL_TBUF_BINDING, id, (VkImageView)(uintptr_t)tbv_nat, ser, 2)) {
+                    bv[nw] = tbv_nat;
                     w[nw] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_set, .dstBinding = DMSH_VK_POOL_TBUF_BINDING, .dstArrayElement = (uint32_t)id, .descriptorCount = 1,
                                                    .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, .pTexelBufferView = &bv[nw]};
+                    if (++nw == BATCH) { vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL); nw = 0; }
+                }
+                if (tbv_u32 && slot_put_locked(DMSH_VK_POOL_TBUF_U32_BINDING, id, (VkImageView)(uintptr_t)tbv_u32, ser, 2)) {
+                    bv[nw] = tbv_u32;
+                    w[nw] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_set, .dstBinding = DMSH_VK_POOL_TBUF_U32_BINDING, .dstArrayElement = (uint32_t)id, .descriptorCount = 1,
+                                                   .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, .pTexelBufferView = &bv[nw]};
+                    if (++nw == BATCH) { vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL); nw = 0; }
+                }
+                if (iv_2d) {
+                    if (g_pfb_st) {
+                        g_pfb_st[id] &= (uint8_t)~PFB_NULL;
+                        if (want_tex) { g_pfb_made++; g_pfb_st[id] |= PFB_MADE; }
+                    }
+                    if (slot_put_locked(0, id, iv_2d, ser, 2)) {
+                        ii[nw] = (VkDescriptorImageInfo){VK_NULL_HANDLE, iv_2d, VK_IMAGE_LAYOUT_GENERAL};
+                        w[nw] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_set, .dstBinding = 0, .dstArrayElement = (uint32_t)id, .descriptorCount = 1,
+                                                       .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .pImageInfo = &ii[nw]};
+                        if (++nw == BATCH) { vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL); nw = 0; }
+                    }
+                } else {
+                    if (g_pfb_st) g_pfb_st[id] |= PFB_NULL;
+                    if (had_tex && g_null_view && slot_put_locked(0, id, g_null_view, 0, 2)) {
+                        ii[nw] = (VkDescriptorImageInfo){VK_NULL_HANDLE, g_null_view, VK_IMAGE_LAYOUT_GENERAL};
+                        w[nw] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_set, .dstBinding = 0, .dstArrayElement = (uint32_t)id, .descriptorCount = 1,
+                                                       .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .pImageInfo = &ii[nw]};
+                        if (++nw == BATCH) { vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL); nw = 0; }
+                    }
+                }
+            } else {
+                if (g_pfb_st) g_pfb_st[id] |= PFB_NULL;
+                if (had_tex && g_null_view && slot_put_locked(0, id, g_null_view, 0, 2)) {
+                    ii[nw] = (VkDescriptorImageInfo){VK_NULL_HANDLE, g_null_view, VK_IMAGE_LAYOUT_GENERAL};
+                    w[nw] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_set, .dstBinding = 0, .dstArrayElement = (uint32_t)id, .descriptorCount = 1,
+                                                   .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .pImageInfo = &ii[nw]};
                     if (++nw == BATCH) { vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL); nw = 0; }
                 }
             }
@@ -4600,6 +4690,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {
     g_nsd = 0;
     if (nw) vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL);
     pthread_mutex_unlock(&g_tmu);
+    vka_tbuf_refresh_pool(cb, 0);
 }
 
 // ---------- The frame capture (vka_capture.c, DM_NVN_CAPTURE) and its replayer (vka_replay.c) ----------

@@ -106,6 +106,10 @@ final class Prefs {
     /** A game's own value of an item, else the main screen's; titleId null: the main screen's */
     static boolean overlayItem(Context c, String key, String titleId) { return titleId == null ? overlayItem(c, key) : of(c).getBoolean(gameKey("overlay_" + key, titleId), overlayItem(c, key)); }
     static void overlayItem(Context c, String key, String titleId, boolean on) { if (titleId == null) overlayItem(c, key, on); else of(c).edit().putBoolean(gameKey("overlay_" + key, titleId), on).commit(); }
+    static int overlayCorner(Context c) { return of(c).getInt("overlay_corner", 1); }
+    static void overlayCorner(Context c, int corner) { of(c).edit().putInt("overlay_corner", corner).commit(); }
+    static int overlayCorner(Context c, String titleId) { return titleId == null ? overlayCorner(c) : of(c).getInt(gameKey("overlay_corner", titleId), overlayCorner(c)); }
+    static void overlayCorner(Context c, String titleId, int corner) { if (titleId == null) overlayCorner(c, corner); else of(c).edit().putInt(gameKey("overlay_corner", titleId), corner).commit(); }
 
     /**
      * The "Building shaders (N)" label over the game (LayerStatus.shown): Off, the count alone (default: tiny, it says the game is still filling its shaders and no more), or the full words.

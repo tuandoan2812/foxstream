@@ -83,6 +83,7 @@ void nxhost_pn_overlay_corner(int corner);
 #pragma weak nxhost_framegen_status
 #pragma weak nxhost_framegen_engine
 #pragma weak nxhost_framegen_zero
+#pragma weak nxhost_framegen_npu
 #pragma weak nxhost_picture_place
 #pragma weak nxhost_fps_cap_set
 #pragma weak nxhost_fps_cap_status
@@ -601,6 +602,12 @@ JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_frameGenEngine(JNIEnv *e
 }
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_frameGenZero(JNIEnv *env, jclass cls, jboolean zeroFg) {
     (void)env; (void)cls; if (nxhost_framegen_zero) nxhost_framegen_zero(zeroFg);
+}
+JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_frameGenNpu(JNIEnv *env, jclass cls, jboolean npu, jboolean bacteria, jstring dspDir) {
+    (void)cls; if (!nxhost_framegen_npu) return;
+    char *dir = dspDir ? jstr(env, dspDir) : NULL;
+    nxhost_framegen_npu(npu ? 1 : 0, bacteria ? 1 : 0, dir);
+    free(dir);
 }
 JNIEXPORT jstring JNICALL Java_dev_nxnative_android_Native_frameGenStatus(JNIEnv *env, jclass cls) {
     (void)cls; char buf[300], out[320];

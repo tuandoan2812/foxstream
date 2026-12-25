@@ -423,9 +423,11 @@ KIND = {abi.KIND_CBUF: 'CBUF', abi.KIND_C1: 'C1', abi.KIND_DRVCB: 'DRVCB', abi.K
 KIND_TBUF_UBO = getattr(abi, 'KIND_TBUF_UBO', 'tbuf_ubo')
 KIND_IMG_POOL = getattr(abi, 'KIND_IMG_POOL', 'img_pool')
 KIND_TBUF_POOL = getattr(abi, 'KIND_TBUF_POOL', 'tbuf_pool')
+KIND_TBUF_U32_POOL = getattr(abi, 'KIND_TBUF_U32_POOL', 'tbuf_u32_pool')
 KIND[KIND_TBUF_UBO] = 'TBUF_UBO'
 KIND[KIND_IMG_POOL] = 'IMG_POOL'
 KIND[KIND_TBUF_POOL] = 'TBUF_POOL'
+KIND[KIND_TBUF_U32_POOL] = 'TBUF_U32_POOL'
 KIND_NUM = {k: VK['KIND_' + v] for k, v in KIND.items()}
 SLOT_KINDS = {abi.KIND_CBUF, abi.KIND_SAMP, abi.KIND_SAMP_TEX, abi.KIND_TEX, abi.KIND_IMG, abi.KIND_TBUF, abi.KIND_SBUF, abi.KIND_UBO_PTR, abi.KIND_SBUF_UBO, abi.KIND_TEX_UBO, abi.KIND_SAMP_UBO, abi.KIND_SAMP_ID,
               abi.KIND_IMG_UBO, KIND_TBUF_UBO}
@@ -529,7 +531,7 @@ def pool_textures(stage, binds, res, m):
     → (the binding records, classified again when textures moved, the number moved)"""
     moved, tried = 0, set()
     while True:
-        over = sum(1 for e in binds if e['kind'] not in (abi.KIND_TEX_POOL, abi.KIND_SAMP_POOL)) - VK['STAGE_BINDINGS']
+        over = sum(1 for e in binds if e['kind'] not in (abi.KIND_TEX_POOL, abi.KIND_SAMP_POOL, KIND_IMG_POOL, KIND_TBUF_POOL, KIND_TBUF_U32_POOL)) - VK['STAGE_BINDINGS']
         if over <= 0: return binds, moved
         blocks = {e['reg'] for e in binds if e['kind'] == abi.KIND_CBUF}
         def new_blocks(e):   # the uniform blocks reading its handle would add (a texture's slot need not be a block the shader reads)
@@ -561,7 +563,7 @@ def classify(stage, r, res, m):
         if desc == spv.VK_SAMPLER: e['kind'] = abi.KIND_SAMP_POOL
         elif desc == spv.VK_SAMPLED_IMAGE: e['kind'] = abi.KIND_TEX_POOL
         elif desc == spv.VK_STORAGE_IMAGE: e['kind'] = KIND_IMG_POOL
-        elif desc == spv.VK_STORAGE_TEXEL: e['kind'] = KIND_TBUF_POOL
+        elif desc == spv.VK_STORAGE_TEXEL: e['kind'] = KIND_TBUF_U32_POOL if (r['dim'] and r['dim'].get('type')) else KIND_TBUF_POOL
         else: e['kind'] = abi.KIND_UNKNOWN   # a pool of combined images: not in the ABI
     elif texlike and NS['decode_ubo_tex'](nm):
         ut, us = NS['decode_ubo_tex'](nm)
@@ -627,19 +629,20 @@ def place(stage, binds, m):
     """Set and binding of each record in the Vulkan ABI, written into the module"""
     base = BIND_RANGE[stage] * VK['STAGE_BINDINGS']; n = 0
     for e in sorted(binds, key=lambda e: e['tbind']):
-        if e['kind'] in (abi.KIND_TEX_POOL, abi.KIND_SAMP_POOL, KIND_IMG_POOL, KIND_TBUF_POOL):
+        if e['kind'] in (abi.KIND_TEX_POOL, abi.KIND_SAMP_POOL, KIND_IMG_POOL, KIND_TBUF_POOL, KIND_TBUF_U32_POOL):
             e['set'] = VK['SET_POOL']
             if e['kind'] == abi.KIND_TEX_POOL: e['binding'], e['count'] = VK['POOL_TEX_BINDING'], VK['POOL_TEX_COUNT']
             elif e['kind'] == abi.KIND_SAMP_POOL: e['binding'], e['count'] = VK['POOL_SAMP_BINDING'], VK['POOL_SAMP_COUNT']
             elif e['kind'] == KIND_IMG_POOL: e['binding'], e['count'] = VK['POOL_IMG_BINDING'], VK['POOL_IMG_COUNT']
-            else: e['binding'], e['count'] = VK['POOL_TBUF_BINDING'], VK['POOL_TBUF_COUNT']
+            elif e['kind'] == KIND_TBUF_POOL: e['binding'], e['count'] = VK['POOL_TBUF_BINDING'], VK['POOL_TBUF_COUNT']
+            else: e['binding'], e['count'] = VK['POOL_TBUF_U32_BINDING'], VK['POOL_TBUF_U32_COUNT']
         else:
             if n >= VK['STAGE_BINDINGS']: raise ValueError(f'more than {VK["STAGE_BINDINGS"]} bindings in one stage')
             e['set'], e['binding'] = VK['SET_DRAW'], base + n; n += 1
         m.set_binding(e['id'], e['set'], e['binding'])
         if e['kind'] in SLOT_KINDS and e.get('reg') is None: e['flags'] |= VK['BF_NOSLOT']
-        if e['kind'] in (abi.KIND_IMG, abi.KIND_IMG_UBO, KIND_IMG_POOL, KIND_TBUF_POOL) and m_atomic(m, e['id']): e['flags'] |= VK['BF_ATOMIC']
-        if e['kind'] in (abi.KIND_IMG, abi.KIND_IMG_UBO, KIND_IMG_POOL, KIND_TBUF_POOL) and m_writes(m, e['id']): e['flags'] |= VK['BF_RW']
+        if e['kind'] in (abi.KIND_IMG, abi.KIND_IMG_UBO, KIND_IMG_POOL, KIND_TBUF_POOL, KIND_TBUF_U32_POOL) and m_atomic(m, e['id']): e['flags'] |= VK['BF_ATOMIC']
+        if e['kind'] in (abi.KIND_IMG, abi.KIND_IMG_UBO, KIND_IMG_POOL, KIND_TBUF_POOL, KIND_TBUF_U32_POOL) and m_writes(m, e['id']): e['flags'] |= VK['BF_RW']
 
 
 def m_atomic(m, vid):   # an image texel pointer on this image: its atomics
@@ -772,7 +775,7 @@ def finish(key, w, job, c1):
     try: place(stage, binds, m)
     except ValueError as e: return 'reflection failed', str(e)[:160], None
     img_pools = {e['id'] for e in binds if e['kind'] == KIND_IMG_POOL}
-    tbuf_pools = {e['id'] for e in binds if e['kind'] == KIND_TBUF_POOL}
+    tbuf_pools = {e['id'] for e in binds if e['kind'] in (KIND_TBUF_POOL, KIND_TBUF_U32_POOL)}
     if img_pools or tbuf_pools: spv.mark_pool_nonuniform(m, img_pools, tbuf_pools)
     gmem_tables = {e['id'] for e in binds if e['kind'] == abi.KIND_GMEM_MAP}
     gmem_info = {}
@@ -1146,6 +1149,8 @@ def progress(stage, add=0):
 
 
 packs = {}
+_pack_mu = threading.Lock()
+_pack_fp = {}
 def index_packs():
     """The shader package's files opened, once: (descriptor, record offsets) each; a record is read when its job is made, no package kept in memory (dmsh_build.py record_index)"""
     if not packs:
@@ -1154,7 +1159,15 @@ def index_packs():
         for _name in _bins: packs[_name] = NS['record_index'](os.path.join(dm_dir, _name))
 def _rec(name, k):
     fd, offs = packs[name]
-    return os.pread(fd, offs[k + 1] - offs[k], offs[k])
+    n = offs[k + 1] - offs[k]
+    if hasattr(os, 'pread'): return os.pread(fd, n, offs[k])
+    with _pack_mu:
+        fp = _pack_fp.get(name)
+        if fp is None:
+            fp = open(os.path.join(dm_dir, name), 'rb')
+            _pack_fp[name] = fp
+        fp.seek(offs[k])
+        return fp.read(n)
 MISSING = set()   # keys the package does not hold, left out of this build (DMSH_VK_REQUIRE_ALL=0: open_packs)
 def open_packs(ks):
     """The shader package opened (once) and the records of the shaders ks found: each record checked against its key, and found by it when the package is not the one
@@ -1183,6 +1196,8 @@ def open_packs(ks):
 def close_packs():
     for _fd, _ in packs.values(): os.close(_fd)
     packs.clear()
+    for _fp in _pack_fp.values(): _fp.close()
+    _pack_fp.clear()
 
 
 def fin(key, bd, job, c1, xerr):

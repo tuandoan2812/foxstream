@@ -156,6 +156,7 @@ final class Native {
     static native void frameGenEngine(boolean nativeFg);
     /** ZeroFG frame generation engine while the game runs (nxhost_framegen_zero): true ZeroFG (Vulkan 1.3, no DLL), false LSFG */
     static native void frameGenZero(boolean zeroFg);
+    static native void frameGenNpu(boolean npu, boolean bacteria, String dspDir);
 
     /** "<state> <reason>": state 0 off, 1 generating, 2 on and not generating, -1 unavailable, -2 not in this host. */
     static native String frameGenStatus();

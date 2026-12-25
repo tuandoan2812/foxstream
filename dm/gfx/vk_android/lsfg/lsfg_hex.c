@@ -51,6 +51,7 @@ void lsfg_hex_close(void) {
     memset(&H, 0, sizeof H);
     H.failed = failed;
 }
+void lsfg_hex_reset_fail(void) { H.failed = 0; }
 
 static int fail(const char *why) {
     VLOG("LSFG NPU: %s, using Vulkan", why);

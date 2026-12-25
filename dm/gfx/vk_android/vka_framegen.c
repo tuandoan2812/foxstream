@@ -28,7 +28,7 @@ VkImage vka_fgmv_direct(uint64_t count, unsigned fk, const vka_fgui_frame *u, in
 #include "lsfg/zero.h"
 #endif
 
-static _Atomic int g_on = -1, g_mult = 2, g_target, g_flow = 75, g_quality, g_zero = -1, g_state;   // g_state: 0 off, 1 generating, 2 on and not generating, -1 unavailable
+static _Atomic int g_on = -1, g_mult = 2, g_target, g_flow = 75, g_quality, g_zero = -1, g_hex = -1, g_hex_reset, g_state;   // g_state: 0 off, 1 generating, 2 on and not generating, -1 unavailable
 static char g_reason[256] = "off";
 static pthread_mutex_t g_rmu = PTHREAD_MUTEX_INITIALIZER;
 #define FB "Native FG is not available for this game: "   // the fallback's status (vka_fgprof_fallback)
@@ -67,6 +67,15 @@ void nxhost_framegen_quality(int quality) {
 void nxhost_framegen_zero(int zero) {
     settings_init();
     if (atomic_exchange(&g_zero, zero != 0) != (zero != 0)) VLOG("frame generation: engine -> %s", zero ? "ZeroFG" : "LSFG");
+}
+void nxhost_framegen_npu(int npu, int bacteria, const char *dsp_dir) {
+    settings_init();
+    if (dsp_dir && *dsp_dir) setenv("DM_LSFG_DSP_DIR", dsp_dir, 1);
+    setenv("DM_LSFG_HEXAGON", npu ? "1" : "0", 1);
+    setenv("DM_LSFG_BACTERIA", bacteria ? "1" : "0", 1);
+    int prev = atomic_exchange(&g_hex, npu ? 1 : 0);
+    if (npu && prev != 1) atomic_store(&g_hex_reset, 1);
+    if (prev != (npu ? 1 : 0)) VLOG("frame generation: Hexagon NPU -> %s, BacterIA -> %s%s%s", npu ? "on" : "off", bacteria ? "on" : "off", dsp_dir && *dsp_dir ? " · " : "", dsp_dir && *dsp_dir ? dsp_dir : "");
 }
 
 int nxhost_framegen_status(char *buf, int n) {
@@ -590,9 +599,12 @@ static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t 
         if (ng > fit_n) { ng = fit_n; capped = 1; pace_issued(ng); }   // the pacer counts what was generated (its unloaded rate is measured on frames without)
     }
 
-    // Optional Hexagon NPU Tier 2 offload (2x, performance, fixed rate) + BacterIA HUD protection
+    // Optional Hexagon NPU Tier 2 offload (2x, performance, fixed rate) + BacterIA HUD protection (live-switchable via nxhost_framegen_npu)
+    if (atomic_exchange(&g_hex_reset, 0)) lsfg_hex_reset_fail();
+    int hex_want = atomic_load(&g_hex);
+    if (hex_want < 0) hex_want = VKA_ENV("DM_LSFG_HEXAGON", 1);
     int request_hex = !Z.enabled && !target && mult == 2 && !quality && (!rns || !F.fit_set || F.fit_held) &&
-        getenv("DM_LSFG_DSP_DIR") && VKA_ENV("DM_LSFG_HEXAGON", 1);
+        getenv("DM_LSFG_DSP_DIR") && hex_want;
     int hex = request_hex && lsfg_hex_ready(e, flow, tnow);
     if ((!request_hex && F.hex_requested) || (!hex && F.hex)) {
         vka_queue_idle();

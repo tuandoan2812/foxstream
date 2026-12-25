@@ -899,9 +899,32 @@ final class SidePanel extends FrameLayout {
     private void cheatRows() {
         if (!(act instanceof GameActivity)) return;
         java.util.List<Cheats.Entry> list = ((GameActivity) act).cheats();
-        if (list.isEmpty()) return;
+        String rawStatus = Native.cheatStatus();
+        boolean cheatsEnabled = Prefs.cheats(act, game());
+        if (list.isEmpty() && !cheatsEnabled && (rawStatus == null || rawStatus.isEmpty())) return;
+        java.util.Map<String, String> stMap = new java.util.HashMap<>();
+        if (rawStatus != null && !rawStatus.isEmpty()) {
+            for (String line : rawStatus.split("\n")) {
+                if (line.isEmpty()) continue;
+                String[] parts = line.split("\t", -1);
+                if (parts.length >= 2) {
+                    String st = parts[1];
+                    String why = parts.length >= 4 && !parts[3].isEmpty() ? " · " + parts[3] : "";
+                    stMap.put(parts[0], st + why);
+                }
+            }
+        }
         head(act.getString(R.string.cheats_title));
         note(act.getString(R.string.cheats_caution));
+        Button reload = new Button(act);
+        reload.setText("↻ Reload cheats (" + stMap.size() + " loaded)");
+        reload.setOnClickListener(v -> {
+            int n = Native.cheatsReload();
+            String msg = n >= 0 ? "Đã nạp lại " + n + " cheat từ ổ đĩa" : "Reload cheats không khả dụng (" + n + ")";
+            android.widget.Toast.makeText(act, msg, android.widget.Toast.LENGTH_SHORT).show();
+            restyle(0);
+        });
+        box.addView(reload);
         java.util.Set<String> on = Prefs.cheatsOn(act, game());
         String sec = null;
         for (Cheats.Entry e : list) {
@@ -910,14 +933,30 @@ final class SidePanel extends FrameLayout {
                 if (!sec.isEmpty()) { TextView s = note(sec); s.setTypeface(Typeface.DEFAULT_BOLD); }
             }
             android.widget.CheckBox b = new android.widget.CheckBox(act);
-            b.setText(e.name);
+            String st = stMap.get(e.key);
+            b.setText(st != null && !st.isEmpty() ? e.name + "  [" + st + "]" : e.name);
             b.setChecked(on.contains(e.key));
             b.setOnCheckedChangeListener((v, x) -> {
                 Prefs.cheatOn(act, game(), e.key, x);
                 int r = Native.cheatSet(e.key, x);
                 if (r != 1) Native.note("[RED] [nxlaunch] cheat \"" + e.key + "\" " + (x ? "on" : "off") + ": the host did not take it (" + r + (r == 0 ? ": no plain cheat, see the cheats lines above" : r == -1 ? ": no such cheat" : ": not in this host") + ")");
+                else restyle(0);
             });
             box.addView(b);
+        }
+        if (list.isEmpty() && !stMap.isEmpty()) {
+            for (java.util.Map.Entry<String, String> me : stMap.entrySet()) {
+                android.widget.CheckBox b = new android.widget.CheckBox(act);
+                String k = me.getKey();
+                b.setText(k + "  [" + me.getValue() + "]");
+                b.setChecked(on.contains(k));
+                b.setOnCheckedChangeListener((v, x) -> {
+                    Prefs.cheatOn(act, game(), k, x);
+                    Native.cheatSet(k, x);
+                    restyle(0);
+                });
+                box.addView(b);
+            }
         }
     }
 

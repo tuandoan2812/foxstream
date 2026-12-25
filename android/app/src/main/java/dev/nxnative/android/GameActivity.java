@@ -522,7 +522,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         boolean on = overlayOn();
         CharSequence t = on ? stats.tick() : null, g = on && Prefs.overlayItem(this, "tag", titleId()) ? tag.getText() : null;
         boolean showGraph = on && !Overlay.simple(this, titleId()) && Prefs.overlayItem(this, "graph", titleId());
-        boolean host = tagBlock.host(g) & fpsBlock.host(t, showGraph);   // both every time: a block that is off empties its corner
+        boolean host = tagBlock.host(g) & fpsBlock.host(t, showGraph, Prefs.overlayCorner(this, titleId()));   // both every time: a block that is off empties its corner
         fps.setVisibility(!host && t != null ? View.VISIBLE : View.GONE);
         tag.setVisibility(!host && g != null ? View.VISIBLE : View.GONE);
         if (!host && t != null) {

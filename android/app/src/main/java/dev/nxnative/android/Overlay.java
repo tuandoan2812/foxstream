@@ -20,6 +20,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.TextView;
 
 import java.io.File;
@@ -73,6 +75,10 @@ final class Overlay {
     /** The short form (key "simple", on by default): one line with the frame rate and the battery's temperature; off: every item that is on, one a line. The build tag is apart */
     static boolean simple(Context c, String titleId) { return Prefs.overlayItem(c, "simple", titleId); }
 
+    /** The 6 display corners supported by vka_ovl.h / peanuts_graph.c: 1 TR, 0 TL, 4 TC, 3 BR, 2 BL, 6 BC */
+    static final int[] CORNERS = {1, 0, 4, 3, 2, 6};
+    static final String[] CORNER_LABELS = {"Top-Right", "Top-Left", "Top-Center", "Bottom-Right", "Bottom-Left", "Bottom-Center"};
+
     /** The master switch, the short form, and, below it, one switch per item: the main screen's dialog (titleId null: the defaults), a game's Game settings and the in-game panel (that game's own values) */
     static void rows(Context c, LinearLayout box, String masterNote, String titleId) {
         CheckBox master = new CheckBox(c);
@@ -97,7 +103,36 @@ final class Overlay {
             box.addView(b, lp);
             items.add(b);
         }
-        master.setOnCheckedChangeListener((v, on) -> { Prefs.overlay(c, titleId, on); brief.setEnabled(on); enable(master, brief, items); });
+        TextView posHead = new TextView(c);
+        posHead.setText("Overlay position (6 góc)");
+        posHead.setPadding(0, Math.round(10 * c.getResources().getDisplayMetrics().density), 0, 0);
+        box.addView(posHead);
+        RadioGroup corners = new Ui.RadioRow(c);
+        int curCorner = Prefs.overlayCorner(c, titleId);
+        List<RadioButton> cornerBtns = new ArrayList<>();
+        for (int i = 0; i < CORNERS.length; i++) {
+            RadioButton rb = new RadioButton(c);
+            rb.setId(4200 + i);
+            rb.setText(CORNER_LABELS[i]);
+            rb.setEnabled(master.isChecked());
+            corners.addView(rb);
+            if (CORNERS[i] == curCorner) rb.setChecked(true);
+            cornerBtns.add(rb);
+        }
+        corners.setOnCheckedChangeListener((gr, id) -> {
+            int idx = id - 4200;
+            if (idx >= 0 && idx < CORNERS.length) {
+                Prefs.overlayCorner(c, titleId, CORNERS[idx]);
+                if (c instanceof GameActivity) Native.overlayCorner(CORNERS[idx]);
+            }
+        });
+        box.addView(corners);
+        master.setOnCheckedChangeListener((v, on) -> {
+            Prefs.overlay(c, titleId, on);
+            brief.setEnabled(on);
+            enable(master, brief, items);
+            for (RadioButton rb : cornerBtns) rb.setEnabled(on);
+        });
         brief.setOnCheckedChangeListener((v, on) -> { Prefs.overlayItem(c, "simple", titleId, on); enable(master, brief, items); });
     }
 
@@ -325,12 +360,21 @@ final class Overlay {
         }
 
         /** Hands text (null: nothing in this corner) to the present. True = the present draws the overlay, so the on-screen views hide */
-        boolean host(CharSequence text) { return host(text, false); }
+        boolean host(CharSequence text) { return host(text, false, -1); }
 
         /** Hands text to the present; withGraph reserves a live Vulkan frametime sparkline strip below slot 1 (peanuts_graph.c). */
-        boolean host(CharSequence text, boolean withGraph) {
+        boolean host(CharSequence text, boolean withGraph) { return host(text, withGraph, -1); }
+
+        private int lastCorner = -1;
+
+        boolean host(CharSequence text, boolean withGraph, int corner) {
             int st = Native.overlayState();
             if (st < 0) { sent = false; return false; }
+            if (slot == 1 && corner >= 0 && corner != lastCorner) {
+                Native.overlayCorner(corner);
+                lastCorner = corner;
+                sent = false;
+            }
             boolean g = slot == 1 && withGraph && text != null;
             String k = text == null ? null : (g ? "G\u0001" : "N\u0001") + key(text);
             if (!sent || !Objects.equals(k, key)) {

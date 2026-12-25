@@ -168,6 +168,20 @@ final class Lsfg {
         return null;
     }
 
+    /** Unpacks the Hexagon DSP skeleton (libthorflow_skel.so) into private files once and returns its directory, or null if absent. */
+    static File ensureHexagonSkel(Context c) {
+        File dir = new File(c.getFilesDir(), "lsfg/hexagon");
+        File skel = new File(dir, "libthorflow_skel.so");
+        if (skel.isFile() && skel.length() > 1024) return dir;
+        try (InputStream in = c.getAssets().open("lsfg/libthorflow_skel.so")) {
+            copy(in, skel);
+            return dir;
+        } catch (IOException e) {
+            android.util.Log.w("LSFG", "Hexagon DSP skel unavailable in assets", e);
+            return null;
+        }
+    }
+
     /** The host's switches for a run of the game (its own settings, else the main screen's; env.txt lines come after these and win) */
     static void env(Context c, List<String> env, String titleId) {
         File dll = BuildConfig.NX_LSFG ? find(c) : null;   // no DLL is looked for in a build without LSFG
@@ -176,17 +190,14 @@ final class Lsfg {
         env.add("DM_ZEROPACER=" + (zeroPacer(c, titleId) ? 1 : 0));
         if (isZero) note = zeroPacer(c, titleId) ? "ZeroFG 1.3.0 + ZeroPacer (Vulkan 1.3, không cần DLL)" : "ZeroFG 1.3.0 (Vulkan 1.3, không cần DLL)";
         if (dll != null) env.add("DM_LSFG_DLL=" + dll.getPath());
-        if (dll != null && !isZero && npu(c, titleId)) {
-            File dir = new File(c.getFilesDir(), "lsfg/hexagon");
-            File skel = new File(dir, "libthorflow_skel.so");
-            try (InputStream in = c.getAssets().open("lsfg/libthorflow_skel.so")) {
-                copy(in, skel);
-                env.add("DM_LSFG_DSP_DIR=" + dir.getAbsolutePath());
-                env.add("DM_LSFG_HEXAGON=1");
-                env.add("DM_LSFG_BACTERIA=" + (bacteria(c, titleId) ? 1 : 0));
-            } catch (IOException e) {
-                android.util.Log.w("LSFG", "Hexagon DSP skel unavailable in assets", e);
-            }
+        File dspDir = (dll != null && !isZero && npu(c, titleId)) ? ensureHexagonSkel(c) : null;
+        if (dspDir != null) {
+            env.add("DM_LSFG_DSP_DIR=" + dspDir.getAbsolutePath());
+            env.add("DM_LSFG_HEXAGON=1");
+            env.add("DM_LSFG_BACTERIA=" + (bacteria(c, titleId) ? 1 : 0));
+        } else {
+            env.add("DM_LSFG_HEXAGON=0");
+            env.add("DM_LSFG_BACTERIA=0");
         }
         env.add("DM_LSFG=" + (effectiveOn(c, titleId) ? 1 : 0));
         env.add("DM_FG_MENU=" + (nativeFg(c, titleId) ? "mv" : "lsfg"));
@@ -339,8 +350,11 @@ final class Lsfg {
     /** The running game's settings to the host (its own, else the main screen's) */
     static void push(Context c, String titleId) {
         boolean isZero = zeroFg(c, titleId);
+        boolean wantNpu = !isZero && npu(c, titleId);
+        File dspDir = wantNpu ? ensureHexagonSkel(c) : null;
         Native.frameGenQuality(quality(c, titleId));
         Native.frameGenZero(isZero);
+        Native.frameGenNpu(wantNpu && dspDir != null, bacteria(c, titleId), dspDir != null ? dspDir.getAbsolutePath() : "");
         Native.frameGenEngine(nativeFg(c, titleId));
         Native.frameGenSet(effectiveOn(c, titleId), multiplier(c, titleId), isZero ? 0 : target(c, titleId), flow(c, titleId));
     }
