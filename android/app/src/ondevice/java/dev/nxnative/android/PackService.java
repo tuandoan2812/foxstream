@@ -916,9 +916,22 @@ public final class PackService extends Service {
             File adRoot = new File(od, "adaptive-games");
             File adGame = new File(adRoot, j.titleId());
             adGame.mkdirs();
-            File srcTsv = new File(PackNative.repo(), "dm/games/" + j.titleId() + "/game.tsv");
-            if (srcTsv.isFile()) {
-                try { Files.copy(srcTsv.toPath(), new File(adGame, "game.tsv").toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING); } catch (IOException ignored) {}
+            File profDir = new File(PackNative.repo(), "dm/games/" + j.titleId());
+            for (String fn : new String[] {"game.tsv", "bf_want.tsv", "dual_want.tsv"}) {
+                File srcF = new File(profDir, fn);
+                if (srcF.isFile()) {
+                    try { Files.copy(srcF.toPath(), new File(adGame, fn).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING); } catch (IOException ignored) {}
+                }
+            }
+            for (String fn : new String[] {"shader_map.tsv", "shader_facts.tsv", "shader_pairs.tsv", "pso_pairs.tsv", "geo_pairs.tsv"}) {
+                File srcF = new File(split, fn);
+                if (srcF.isFile()) {
+                    try { Files.copy(srcF.toPath(), new File(adGame, fn).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING); } catch (IOException ignored) {}
+                }
+            }
+            File pairsF = new File(adGame, "shader_pairs.tsv");
+            if (!pairsF.isFile()) {
+                try { Files.write(pairsF.toPath(), new byte[0]); } catch (IOException ignored) {}
             }
             PackEngine.setenv("DM_GAMES_DIR", adRoot.getPath());
             PackEngine.setenv("DM_GAMES_FIRST", "1");
