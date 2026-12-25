@@ -1812,7 +1812,7 @@ def ensure_adaptive_shader_autoscan() -> None:
             '            PackEngine.setenv("DM_GAMES_FIRST", "");\n'
             '        }'
         )
-        adaptive_body = (
+        old_v2_java = (
             '        if (j.tryAnyway() && s.equals("shaders")) {\n'
             '            File adRoot = new File(od, "adaptive-games");\n'
             '            File adGame = new File(adRoot, j.titleId());\n'
@@ -1841,7 +1841,42 @@ def ensure_adaptive_shader_autoscan() -> None:
             '            PackEngine.setenv("DM_GAMES_FIRST", "");\n'
             '        }'
         )
-        if old_v1_java in pt:
+        adaptive_body = (
+            '        if (j.tryAnyway() && (s.equals("shaders") || s.equals("pack"))) {\n'
+            '            File adRoot = new File(od, "adaptive-games");\n'
+            '            File adGame = new File(adRoot, j.titleId());\n'
+            '            adGame.mkdirs();\n'
+            '            File profDir = new File(PackNative.repo(), "dm/games/" + j.titleId());\n'
+            '            for (String fn : new String[] {"game.tsv", "bf_want.tsv", "dual_want.tsv"}) {\n'
+            '                File srcF = new File(profDir, fn);\n'
+            '                if (srcF.isFile()) {\n'
+            '                    try { Files.copy(srcF.toPath(), new File(adGame, fn).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING); } catch (IOException ignored) {}\n'
+            '                }\n'
+            '            }\n'
+            '            for (String fn : new String[] {"shader_map.tsv", "shader_facts.tsv", "shader_pairs.tsv", "pso_pairs.tsv", "geo_pairs.tsv"}) {\n'
+            '                File srcF = new File(split, fn);\n'
+            '                if (srcF.isFile()) {\n'
+            '                    try { Files.copy(srcF.toPath(), new File(adGame, fn).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING); } catch (IOException ignored) {}\n'
+            '                }\n'
+            '            }\n'
+            '            File pairsF = new File(adGame, "shader_pairs.tsv");\n'
+            '            if (!pairsF.isFile()) {\n'
+            '                try { Files.write(pairsF.toPath(), new byte[0]); } catch (IOException ignored) {}\n'
+            '            }\n'
+            '            if (s.equals("pack")) {\n'
+            '                pack.mkdirs();\n'
+            '                try { Files.write(new File(pack, ".fox_adaptive").toPath(), "adaptive\\n".getBytes(StandardCharsets.UTF_8)); } catch (IOException ignored) {}\n'
+            '            }\n'
+            '            PackEngine.setenv("DM_GAMES_DIR", adRoot.getPath());\n'
+            '            PackEngine.setenv("DM_GAMES_FIRST", "1");\n'
+            '        } else {\n'
+            '            PackEngine.setenv("DM_GAMES_DIR", "");\n'
+            '            PackEngine.setenv("DM_GAMES_FIRST", "");\n'
+            '        }'
+        )
+        if old_v2_java in pt:
+            pt = pt.replace(old_v2_java, adaptive_body, 1)
+        elif old_v1_java in pt:
             pt = pt.replace(old_v1_java, adaptive_body, 1)
         elif "DM_GAMES_FIRST" not in pt and 'PackEngine.setenv("DMSH_VK_REQUIRE_ALL", j.tryAnyway() ? "0" : "1");' in pt:
             pt = pt.replace(
@@ -1851,7 +1886,19 @@ def ensure_adaptive_shader_autoscan() -> None:
             )
         if pt != pt_orig:
             ps.write_text(pt, encoding="utf-8")
-            print("[foxstream] Enabled FoxStream Adaptive Auto-Scan (DM_GAMES_FIRST overlay v2) in PackService.java")
+            print("[foxstream] Enabled FoxStream Adaptive Auto-Scan (DM_GAMES_FIRST overlay v3) in PackService.java")
+
+    pack_java = REPO / "android/app/src/main/java/dev/nxnative/android/Pack.java"
+    if pack_java.is_file():
+        pk = pack_java.read_text(encoding="utf-8")
+        old_inp = '            if (inputs.equals(st.get("inputs"))) return null;'
+        new_inp = (
+            '            if (inputs.equals(st.get("inputs"))) return null;\n'
+            '            if (new File(dir, ".fox_adaptive").isFile() || new File(lib.getParentFile(), ".fox_adaptive").isFile()) return null;'
+        )
+        if ".fox_adaptive" not in pk and old_inp in pk:
+            pack_java.write_text(pk.replace(old_inp, new_inp, 1), encoding="utf-8")
+            print("[foxstream] Enabled .fox_adaptive library acceptance in Pack.java")
 
     pa = REPO / "scripts/pack_android.py"
     if pa.is_file():
@@ -1896,12 +1943,20 @@ def ensure_adaptive_shader_autoscan() -> None:
             "            for fn in ('shader_map.tsv', 'shader_facts.tsv', 'shader_pairs.tsv', 'pso_pairs.tsv', 'geo_pairs.tsv'):\n"
             "                if (split_parent / fn).is_file(): shutil.copyfile(split_parent / fn, ad_game / fn)\n"
             "            if not (ad_game / 'shader_pairs.tsv').is_file(): (ad_game / 'shader_pairs.tsv').write_text('', encoding='utf-8')\n"
+            "            (out / '.fox_adaptive').write_text('adaptive\\n', encoding='utf-8')\n"
             "            env['DM_GAMES_DIR'] = str(ad_root)\n"
             "            env['DM_GAMES_FIRST'] = '1'\n"
             "            env['DMSH_VK_REQUIRE_ALL'] = '0'\n"
             "            keys = None"
         )
-        if old_v1_pa_sel in pat:
+        if ".fox_adaptive" not in pat and "if not (ad_game / 'shader_pairs.tsv').is_file(): (ad_game / 'shader_pairs.tsv').write_text('', encoding='utf-8')" in pat:
+            pat = pat.replace(
+                "            if not (ad_game / 'shader_pairs.tsv').is_file(): (ad_game / 'shader_pairs.tsv').write_text('', encoding='utf-8')\n",
+                "            if not (ad_game / 'shader_pairs.tsv').is_file(): (ad_game / 'shader_pairs.tsv').write_text('', encoding='utf-8')\n"
+                "            (out / '.fox_adaptive').write_text('adaptive\\n', encoding='utf-8')\n",
+                1,
+            )
+        elif old_v1_pa_sel in pat:
             pat = pat.replace(old_v1_pa_sel, new_v2_pa_sel, 1)
         elif "DMSH_VK_PREFER_SPLIT" not in pat and old_split_chk in pat:
             pat = pat.replace(old_split_chk, new_split_chk, 1)
@@ -1921,7 +1976,7 @@ def ensure_adaptive_shader_autoscan() -> None:
                 pat = pat.replace(old_sel, new_sel, 1)
         if pat != pat_orig:
             pa.write_text(pat, encoding="utf-8")
-            print("[foxstream] Enabled FoxStream Adaptive Auto-Scan (DM_GAMES_FIRST overlay v2) in scripts/pack_android.py")
+            print("[foxstream] Enabled FoxStream Adaptive Auto-Scan (DM_GAMES_FIRST overlay v3) in scripts/pack_android.py")
 
 
 def ensure_catalog_ready() -> None:
