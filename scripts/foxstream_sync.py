@@ -1900,10 +1900,59 @@ def ensure_adaptive_shader_autoscan() -> None:
             pack_java.write_text(pk.replace(old_inp, new_inp, 1), encoding="utf-8")
             print("[foxstream] Enabled .fox_adaptive library acceptance in Pack.java")
 
+    sl_java = REPO / "android/app/src/main/java/dev/nxnative/android/ShaderLibs.java"
+    if sl_java.is_file():
+        sl = sl_java.read_text(encoding="utf-8")
+        old_sl = (
+            '        File seen = new File(profile, SELECTED);\n'
+            '        if (!seen.isFile()) return null;\n'
+            '        Set<String> map = new HashSet<>();\n'
+            '        for (String l : Files.readAllLines(new File(profile, "shader_map.tsv").toPath(), StandardCharsets.UTF_8)) {'
+        )
+        new_sl = (
+            '        File seen = new File(profile, SELECTED);\n'
+            '        File mapFile = new File(profile, "shader_map.tsv");\n'
+            '        if (!seen.isFile() || !mapFile.isFile()) return null;\n'
+            '        Set<String> map = new HashSet<>();\n'
+            '        for (String l : Files.readAllLines(mapFile.toPath(), StandardCharsets.UTF_8)) {'
+        )
+        if old_sl in sl:
+            sl_java.write_text(sl.replace(old_sl, new_sl, 1), encoding="utf-8")
+            print("[foxstream] Guarded ShaderLibs.selection() when profile has shader_seen.tsv without shader_map.tsv")
+
     pa = REPO / "scripts/pack_android.py"
     if pa.is_file():
         pat = pa.read_text(encoding="utf-8")
         pat_orig = pat
+        old_sk_def = (
+            "def selected_keys(profile_dir):\n"
+            "    \"\"\"The shaders the phone's shaders step builds for a profile with a selected set (shader_seen.tsv): its keys that the map has, sorted, each once, as\n"
+            "    ShaderLibs.selection reads them (the map's column 4 of every row but comments and the header); None without a shader_seen.tsv (the whole map). vk_android_build.py\n"
+            "    adds the pixel shaders paired with them. The profile's manifest (vk_delta.tsv) holds exactly that set (vk_android_delta.phone_keys), so a build of the whole map\n"
+            "    reuses nothing outside it from an older library and translates every other shader (Pokopia: 123,000 of its 131,426, about 6 hours on a Mac, at each new version)\"\"\"\n"
+            "    seen = Path(profile_dir) / 'shader_seen.tsv'\n"
+            "    if not seen.is_file(): return None\n"
+            "    import vk_android_delta\n"
+            "    with open(Path(profile_dir) / 'shader_map.tsv', encoding='utf-8') as f:"
+        )
+        new_sk_def = (
+            "def selected_keys(profile_dir, split_dir=None):\n"
+            "    \"\"\"The shaders the phone's shaders step builds for a profile with a selected set (shader_seen.tsv): its keys that the map has, sorted, each once, as\n"
+            "    ShaderLibs.selection reads them (the map's column 4 of every row but comments and the header); None without a shader_seen.tsv (the whole map). vk_android_build.py\n"
+            "    adds the pixel shaders paired with them. The profile's manifest (vk_delta.tsv) holds exactly that set (vk_android_delta.phone_keys), so a build of the whole map\n"
+            "    reuses nothing outside it from an older library and translates every other shader (Pokopia: 123,000 of its 131,426, about 6 hours on a Mac, at each new version)\"\"\"\n"
+            "    seen = Path(profile_dir) / 'shader_seen.tsv'\n"
+            "    if not seen.is_file(): return None\n"
+            "    map_path = Path(profile_dir) / 'shader_map.tsv'\n"
+            "    if not map_path.is_file() and split_dir is not None:\n"
+            "        map_path = Path(split_dir) / 'shader_map.tsv'\n"
+            "    if not map_path.is_file(): return None\n"
+            "    import vk_android_delta\n"
+            "    with open(map_path, encoding='utf-8') as f:"
+        )
+        if old_sk_def in pat:
+            pat = pat.replace(old_sk_def, new_sk_def, 1)
+        pat = pat.replace("keys = selected_keys(g.dir)", "keys = selected_keys(g.dir, pkg.parent)")
         old_split_chk = (
             "    if (g.dir / 'shader_map.tsv').is_file():\n"
             "        want, have = map_keys(g.dir / 'shader_map.tsv'), map_keys(tmp / 'shader_map.tsv')\n"
