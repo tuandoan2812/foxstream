@@ -1,6 +1,7 @@
 # 13 Sentinels: Aegis Rim, Japanese release (`010045C014650000`)
+<!-- games table row: name=13 Sentinels: Aegis Rim, Japanese release | sdk=10.8.2 | engine=Vanillaware's engine -->
 
-Base game 1.00 (v0), SDK 10.8.2: the Japanese eShop release, Japanese only, under its own title ID. Vanillaware's own engine on NVN, as in the western release ([01003FC01670C000](../01003FC01670C000/README.md)), whose note covers the engine, and the Asian release ([01008D7016438000](../01008D7016438000/README.md)). Modules `main`, `subsdk0` (NintendoSDK_movie 10.8.2) and `sdk`. No module is another release's build: `main` `932cabe1…`, `sdk` `0617f669…` and `subsdk0` `9fafcfc1…`, where the western and Asian releases are SDK 11.4.3 and share their `sdk` and `subsdk0`. So the NSP script's lookup by main build ([`same_build`](../../../scripts/build_ipa_from_nsp.py)) finds no profile for it. Plays on the Mac from the base NSP alone (packed with `--platform mac-app`): the prologue's opening, its first battle won and the story after it, at 60 fps with sound, saving and loading, at 1× and at 2× upscaling. Not tested on the iPhone.
+Base game 1.00 (v0), SDK 10.8.2: the Japanese eShop release, Japanese only, under its own title ID. Vanillaware's own engine on NVN, as in the western release ([01003FC01670C000](../01003FC01670C000/README.md)), whose note covers the engine, and the Asian release ([01008D7016438000](../01008D7016438000/README.md)). Modules `main`, `subsdk0` (NintendoSDK_movie 10.8.2) and `sdk`. No module is another release's build: `main` `932cabe1…`, `sdk` `0617f669…` and `subsdk0` `9fafcfc1…`, where the western and Asian releases are SDK 11.4.3 and share their `sdk` and `subsdk0`. So the NSP script's lookup by main build ([`same_build`](../../scripts/build_ipa_from_nsp.py)) finds no profile for it. Plays on the Mac from the base NSP alone (packed with `--platform mac-app`): the prologue's opening, its first battle won and the story after it, at 60 fps with sound, saving and loading, at 1× and at 2× upscaling. Not tested on the iPhone.
 
 ## What it needs
 
@@ -8,9 +9,9 @@ Base game 1.00 (v0), SDK 10.8.2: the Japanese eShop release, Japanese only, unde
 |---|---|---|
 | 4 GB layout: `mem_reserve 0x100000000`, `mem_alias 0x10000000`, `mem_stack 0x10000000`, `app_pool 0xCD500000` | `game.tsv` | as the western profile: no system resource in the NPDM, the game sets a heap |
 | `sys_resource 0x0` | `game.tsv` | the NPDM declares no system resource (the NSP script writes it from the NPDM) |
-| `depth_mode zero` | `game.tsv` | the game sets the near = 0 depth mode, so the pipeline bases made before it runs (the NSP script's Mac prebuild, and a [pipeline archive made offline](../../../peanuts-docs/development/development.md#the-pipeline-archive-made-offline) for the iPhone when one is built with `DM_PSO_GPUS`) take its vertex shaders' `main0_z` entries (the host itself follows the mode the game sets) |
+| `depth_mode zero` | `game.tsv` | the game sets the near = 0 depth mode, so the pipeline bases made before it runs (the NSP script's Mac prebuild, and a [pipeline archive made offline](../../peanuts-docs/development/development.md#the-pipeline-archive-made-offline) for the iPhone when one is built with `DM_PSO_GPUS`) take its vertex shaders' `main0_z` entries (the host itself follows the mode the game sets) |
 
-The 64 KB alignment of large allocations that the engine's ring heaps need is the host's default for every game since #2073 (`dm/host/sa_align.h`), so the profile no longer sets `alloc_big_align`.
+The 64 KB alignment of large allocations that the engine's ring heaps need is the host's default for every game since #2073 (`engine/host/sa_align.h`), so the profile no longer sets `alloc_big_align`.
 
 No `patches.py`, no `sdk_patches.py` cut for its `sdk` build (`0617f669…`), no `pad_layout`. The rest of the profile is the NSP script's provisional one.
 

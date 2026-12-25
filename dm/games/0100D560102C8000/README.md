@@ -1,4 +1,5 @@
 # BioShock Infinite: The Complete Edition (`0100D560102C8000`)
+<!-- games table row: sdk=9.3.1 | engine=Unreal Engine 3 (Irrational / Virtuos), Wwise, Bink 2 -->
 
 Update 1.0.1 (`v65536`) over the base game (`v0`). Nintendo SDK 9.3.1, Unreal Engine 3 (Irrational Games / Virtuos) on NVN, with Wwise audio (`audren`) and Bink 2 movies (`.bik`). Modules `main` and `sdk`.
 
@@ -31,7 +32,7 @@ Plays on Android with Turnip at 30 fps, which the game holds by itself (present 
 
 - RomFS contains `GlobalShaderCache-NX.bin` and `CookedNX_FR/*.xxx` packages (whole-file LZ4-compressed UE3 packages and `DNBC` shader containers).
 - 34,367 unique shaders translated into 37,784 SPIR-V modules; all 37,784 modules pass `spirv-val`.
-- [Targeted / direct shader split](../../../peanuts-docs/development/android/SHADERS.md#targeted-split) reads only the 451 RomFS files and 14,032 `#UE3@` containers recorded in `shader_map.tsv` (no `shader_files.tsv` needed because UE3 uses `separable_pairs`), matching the full scan's tables byte for byte in ~4.7 s on PC and avoiding redundant duplicate shader blobs in mobile RAM.
+- [Targeted / direct shader split](../../peanuts-docs/development/android/SHADERS.md#targeted-split) reads only the 451 RomFS files and 14,032 `#UE3@` containers recorded in `shader_map.tsv` (no `shader_files.tsv` needed because UE3 uses `separable_pairs`), matching the full scan's tables byte for byte in ~4.7 s on PC and avoiding redundant duplicate shader blobs in mobile RAM.
 
 ## Open
 
@@ -41,4 +42,4 @@ Plays on Android with Turnip at 30 fps, which the game holds by itself (present 
 - **Coverage:** later Columbia chapters and DLC campaigns (Clash in the Clouds, Burial at Sea Episodes 1 and 2) have not yet been played through.
 - **Builds:** only update 1.0.1 (`v65536`) is registered.
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK); device runs by the author, owner decision 2026-12-10. <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK); device runs by the author, owner decision 2026-12-10. <!-- on the 0.2.0 release list -->

@@ -548,14 +548,14 @@ final class Prefs {
     static String defaultWindow(Context c, String titleId) {
         if (of(c).contains("window")) return window(c);
         Profile p = Profile.of(titleId);
-        if (p == null) return WINDOW_DEFAULT;
+        if (p == null) return lowRam(c) ? "1280x720" : WINDOW_DEFAULT;
         if (java.util.Arrays.asList(WINDOWS).contains(p.window)) return p.window;
         android.view.Display display = c instanceof android.app.Activity ? c.getDisplay() : null;
         if (display != null) {
             android.view.Display.Mode m = display.getMode();
             return p.displayWindow(m.getPhysicalWidth(), m.getPhysicalHeight(), WINDOWS, WINDOW_DEFAULT);
         }
-        return WINDOW_DEFAULT;
+        return lowRam(c) ? "1280x720" : WINDOW_DEFAULT;
     }
     /** null: back to the default */
     static void gameWindow(Context c, String titleId, String v) { put(c, gameKey("window", titleId), v); }

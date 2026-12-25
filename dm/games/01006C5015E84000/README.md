@@ -1,4 +1,5 @@
 # Disco Elysium - The Final Cut (`01006C5015E84000`)
+<!-- games table row: build=update v851968 | sdk=11 | engine=Unity 2020.3.12f1 IL2CPP -->
 
 ZA/UM's role-playing game, on Unity 2020.3.12f1 (IL2CPP) for the Switch, SDK 11. 64-bit; modules `main`, `subsdk0` (NintendoSDK_movie) and `sdk`, and one NRO plugin it loads at run time (`Plugins/AmplifyTextureNative.nro`, Amplify Texture's virtual texturing).
 
@@ -42,7 +43,7 @@ The game presents at interval 2 (30 fps). With display pacing and the guest's vs
 The game reserves a 3.14 GB address region at alias +0.06 GB (returning to `main+0x385c70`) and places its other blocks after it: the main menu maps up to +4.50 GB.
 The first profile's alias region was 4.38 GB (`mem_alias 0x118000000`), sized for an iPhone. Entering the game after character creation ran out of address space there:
 a 16 MB block came back null, and the game wrote its footer at null + 16 MB - 32 (`CRASH sig=11 addr=0xffffe0 pc=main+0x8903c8`), with only 2.26 GB of the 3.21 GB
-application pool mapped. With a 64 GB alias region (`DM_ALIAS_SIZE=0x1000000000` for a test) it plays on; on Android the region is address space only. The profile gets that size from `address_space 39` (the Switch's own alias region for a 39-bit layout, `dm/host/guest_layout.h`), inferred from this layout, not read from the NPDM.
+application pool mapped. With a 64 GB alias region (`DM_ALIAS_SIZE=0x1000000000` for a test) it plays on; on Android the region is address space only. The profile gets that size from `address_space 39` (the Switch's own alias region for a 39-bit layout, `engine/host/guest_layout.h`), inferred from this layout, not read from the NPDM.
 
 ## What it needs
 

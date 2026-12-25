@@ -20,3 +20,8 @@ target_link_libraries(nxlaunch PRIVATE nxhost android log)
 add_library(nxpack_decoder SHARED nxpack_decoder.c)
 target_compile_options(nxpack_decoder PRIVATE -Wall -Wextra)
 target_link_libraries(nxpack_decoder PRIVATE dl)
+
+# FoxStream: Peanuts On-Device NSP/XCI/NSZ/XCZ Importer (libnximport.so)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../dm/peanuts/import/CMakeLists.txt")
+  add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../../dm/peanuts/import ${CMAKE_CURRENT_BINARY_DIR}/nximport)
+endif()

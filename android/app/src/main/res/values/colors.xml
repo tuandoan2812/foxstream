@@ -1,21 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Light mode FoxStream palette + adaptive icon background -->
-    <color name="ic_launcher_background">#FF150E24</color>
+    <color name="ic_launcher_background">#FF131620</color>
 
-    <color name="bn_bg">#FFF6EFF7</color>
+    <color name="bn_bg">#FFF4EFEA</color>
     <color name="bn_card">#FFFFFFFF</color>
-    <color name="bn_card_stroke">#FFE5D8EB</color>
-    <color name="bn_tint">#FFEEE3F3</color>
-    <color name="bn_banana">#FFFF3B6B</color>
-    <color name="bn_banana_deep">#FFC81E51</color>
+    <color name="bn_card_stroke">#FFE5DCD4</color>
+    <color name="bn_tint">#FFECE3DB</color>
+    <color name="bn_banana">#FFFF6B2B</color>
+    <color name="bn_banana_deep">#FFE0480E</color>
     <color name="bn_on_banana">#FFFFFFFF</color>
-    <color name="bn_text">#FF1E1424</color>
-    <color name="bn_text_2">#FF6B5B75</color>
-    <color name="bn_accent">#FFC81E51</color>
-    <color name="bn_leaf">#FF7C3AED</color>
+    <color name="bn_text">#FF1E1916</color>
+    <color name="bn_text_2">#FF6E625B</color>
+    <color name="bn_accent">#FFD9430D</color>
+    <color name="bn_leaf">#FF1F6E58</color>
     <color name="bn_on_leaf">#FFFFFFFF</color>
-    <color name="bn_danger">#FFDC2626</color>
+    <color name="bn_danger">#FFC92A2A</color>
     <color name="bn_danger_tint">#FFFEE2E2</color>
-    <color name="bn_warn_tint">#FFFCE7F3</color>
+    <color name="bn_warn_tint">#FFFFEDD5</color>
 </resources>

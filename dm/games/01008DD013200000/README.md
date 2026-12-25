@@ -1,6 +1,7 @@
 # Ori and the Will of the Wisps (`01008DD013200000`)
+<!-- games table row: sdk=9.4.0 | engine=Unity 2018.4.24f1 IL2CPP | comment=PEANUTS: Peanuts-only profile -->
 
-<!-- PEANUTS: Peanuts-only profile (Banana Native has none for this title) -->
+<!-- Peanuts-only profile (Banana Native has none for this title) -->
 
 Moon Studios' *Ori and the Will of the Wisps* (Unity 2018.4.24f1 IL2CPP, Wwise; SDK `9.4.0`, NVN). `subsdk0` is the movie module.
 
@@ -8,7 +9,7 @@ Moon Studios' *Ori and the Will of the Wisps* (Unity 2018.4.24f1 IL2CPP, Wwise; 
 
 Provisional (2026-11-30). Packed on the PC from update 1.2.1: all three modules rewritten, all 52,638 shaders translated and valid for `spirv-val`.
 
-Played on an AYN Thor (Adreno 740, Turnip 27.0.0-R2), 2026-11-30, about 8 minutes: the title, Start Game, a save slot, Normal mode, the opening scene, then Ori in play from the log into Swallow's Nest and on through the forest. The first cold start prepares 26,600 programs in 138 s before the game starts; a relaunch reads the pipeline cache and starts without a prepare. Audio (the game's own AudioOut) at 48 kHz with 2 underruns at the start only, no crash. Frame rate: 59.3 fps at the log and the title, **36-45 fps in the Swallow's Nest forest** (about 900 draws a frame): the Vulkan replay's CPU recording takes about 26 ms a frame while the GPU is busy 8.8 ms, so the host is the limit there, not the profile. The profile offers frame rate caps from 30 to 120 fps (see [Frame rate](#frame-rate)). On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+Played on an AYN Thor (Adreno 740, Turnip 27.0.0-R2), 2026-11-30, about 8 minutes: the title, Start Game, a save slot, Normal mode, the opening scene, then Ori in play from the log into Swallow's Nest and on through the forest. The first cold start prepares 26,600 programs in 138 s before the game starts; a relaunch reads the pipeline cache and starts without a prepare. Audio (the game's own AudioOut) at 48 kHz with 2 underruns at the start only, no crash. Frame rate: 59.3 fps at the log and the title, **36-45 fps in the Swallow's Nest forest** (about 900 draws a frame): the Vulkan replay's CPU recording takes about 26 ms a frame while the GPU is busy 8.8 ms, so the host is the limit there, not the profile. The profile offers frame rate caps from 30 to 120 fps (see [Frame rate](#frame-rate)). On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- on the 0.1.10 release list -->
 
 ## Tested on
 
@@ -55,14 +56,14 @@ The survey's guess, as the other Unity 2017.4 games without virtual address memo
 In this profile:
 
 - **Qualcomm's compiler crashes at the start, every run:** `SIGSEGV` in `libllvm-qgl.so` creating Unity's `TiledLightsCulling` `CullLights` (compute `336c494e5c50933f`, two ballots and a shuffle); `game.tsv` `subgroup_one_lane` (that driver only).
-- **An early crash in the game's own code, about 1 run in 10, either driver:** two threads insert into the NVN device's registry with no lock; the `obs` rows of `patches.tsv` take a guest lock around both methods (Turnip, 25 s runs: 0 crashes in 40 with it, 4 in 40 without): [Two threads of a Unity NVN device](../../../peanuts-docs/reference/threads.md#two-threads-of-a-unity-nvn-device) (added by #1212).
+- **An early crash in the game's own code, about 1 run in 10, either driver:** two threads insert into the NVN device's registry with no lock; the `obs` rows of `patches.tsv` take a guest lock around both methods (Turnip, 25 s runs: 0 crashes in 40 with it, 4 in 40 without): [Two threads of a Unity NVN device](../../peanuts-docs/reference/threads.md#two-threads-of-a-unity-nvn-device) (added by #1212).
 
 General host and tool changes first needed here; each applies to every game:
 
-- **Program objects copied after `SetShaders`:** [Drawing with a copy of a program object](../../../peanuts-docs/reference/nvn-objects.md#drawing-with-a-copy-of-a-program-object).
-- **A lock the game's own code lacks, around two methods (`OBS_GUEST_LOCK`):** [Two threads of a Unity NVN device](../../../peanuts-docs/reference/threads.md#two-threads-of-a-unity-nvn-device) (added by #1212).
-- **A device loss at the title scene on Qualcomm's driver:** [Depth and stencil state lost at a new render pass](../../../peanuts-docs/reference/rendering.md#depth-and-stencil-state-lost-at-a-new-render-pass-on-qualcomms-driver-android).
-- **Characters in magenta blocks on Qualcomm's driver (`DM_VK_BLEND_COPY`):** an 89 s recording of the opening had no block with it and the blocks back from the Ku cutscene's first shot without it: [A NaN kept in a target by ONE, ZERO blending](../../../peanuts-docs/reference/rendering.md#a-nan-kept-in-a-target-by-one-zero-blending-android).
+- **Program objects copied after `SetShaders`:** [Drawing with a copy of a program object](../../peanuts-docs/reference/nvn-objects.md#drawing-with-a-copy-of-a-program-object).
+- **A lock the game's own code lacks, around two methods (`OBS_GUEST_LOCK`):** [Two threads of a Unity NVN device](../../peanuts-docs/reference/threads.md#two-threads-of-a-unity-nvn-device) (added by #1212).
+- **A device loss at the title scene on Qualcomm's driver:** [Depth and stencil state lost at a new render pass](../../peanuts-docs/reference/rendering.md#depth-and-stencil-state-lost-at-a-new-render-pass-on-qualcomms-driver-android).
+- **Characters in magenta blocks on Qualcomm's driver (`DM_VK_BLEND_COPY`):** an 89 s recording of the opening had no block with it and the blocks back from the Ku cutscene's first shot without it: [A NaN kept in a target by ONE, ZERO blending](../../peanuts-docs/reference/rendering.md#a-nan-kept-in-a-target-by-one-zero-blending-android).
 
 ## Open
 

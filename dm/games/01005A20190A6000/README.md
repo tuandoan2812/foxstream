@@ -1,11 +1,11 @@
 # NARUTO X BORUTO Ultimate Ninja STORM CONNECTIONS (`01005A20190A6000`)
+<!-- games table row: build=1.70 (Android bring-up) | sdk=14.3.0 | engine=CyberConnect2 NUCC, Scaleform GFx on OpenGL | graphics=NVN, OpenGL UI | comment=PEANUTS: Peanuts-only profile -->
 
-<!-- PEANUTS -->
 Update **1.70 (`v655360`)**, SDK 14.3.0. CyberConnect2's NUCC engine on NVN, Scaleform GFx for every screen of UI (drawn with OpenGL ES through EGL), CRI ADX2 sound, CRI Sofdec movies through the SDK's `nn::movie` VP9 decoder. It needs the EGL and GL forwarding of #847 on Android: without it the game stops at `UNIMPL eglGetDisplay`.
 
 ## Status
 
-**Bring-up: plays on an AYN Odin 2 with Turnip 27.0.0-R2 and the Qualcomm driver.** The app's own Prepare builds the game from the dump on the phone, and Free Battle reaches player control on both drivers with characters and effects whole. On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row; the US release ([0100D2D0190A4000](../0100D2D0190A4000/README.md)) is on it too. <!-- PEANUTS: on the 0.1.10 release list -->
+**Bring-up: plays on an AYN Odin 2 with Turnip 27.0.0-R2 and the Qualcomm driver.** The app's own Prepare builds the game from the dump on the phone, and Free Battle reaches player control on both drivers with characters and effects whole. On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row; the US release ([0100D2D0190A4000](../0100D2D0190A4000/README.md)) is on it too. <!-- on the 0.1.10 release list -->
 
 - **Import and Prepare on the phone, from the NSPs:** the app imported the base and 1.70 update NSPs from the SD card in 1,390 s (18 GB at 13.4 MB/s), then Prepare took about 64 s: 570 of 570 shaders. An earlier Prepare from an unpacked dump folder took 56 s (the code 42 s, the shader split 3 s, 570 shaders 3 s, the pack 4 s), every one of the 585 modules valid for `spirv-val`, a 93 MiB pack.
 - **Fast Prepare:** a full split of 1.70 with `DM_SPLIT_FILES` takes 505.6 s on a PC (Windows, Python 3.12, `J=8`) and finds shaders in 48 of the 1,185 RomFS files ([shader_files.tsv](shader_files.tsv)). A targeted split of the same build (`DM_SPLIT_TARGETED=1`) reads 47 of them and takes 2.9 s. Its `shader_map.tsv`, `shader_facts.tsv` and `shader_pairs.tsv` match the full split's and the profile's byte for byte; both write an empty `pso_pairs.tsv`, so the profile has none.
@@ -21,7 +21,7 @@ Update **1.70 (`v655360`)**, SDK 14.3.0. CyberConnect2's NUCC engine on NVN, Sca
 - **Fixed on the way, each in its own pull request:**
   - The UI covering the 3D frame in black, ghost copies of earlier UI frames and a white opening movie: the UI image reached NVN unordered. Fixed by sharing the GL texture with NVN through an AHardwareBuffer with both syncs (#847).
   - `glTexImage2D` and `glTexSubImage2D` reading garbage for their 9th and 10th arguments through the big host stack (#843).
-  - Sage of the Six Paths Naruto's costume flat black at the character select and invisible in fights: its diffuse is the game's one BGR5A1 (0x97) texture ([rendering.md](../../../peanuts-docs/reference/rendering.md#a-materials-body-invisible-or-black-nvn_format_bgr5a1-had-no-vulkan-format), #844).
+  - Sage of the Six Paths Naruto's costume flat black at the character select and invisible in fights: its diffuse is the game's one BGR5A1 (0x97) texture ([rendering.md](../../peanuts-docs/reference/rendering.md#a-materials-body-invisible-or-black-nvn_format_bgr5a1-had-no-vulkan-format), #844).
   - Qualcomm driver: jutsu and chakra effects in square cells. The effects pass's first draw writes a depth and no colour, and that driver gives such a draw wrong pixel shader inputs (#850).
   - Qualcomm driver: the characters' bodies black. On `dev` this is covered by `DM_VK_DYN_FILTER` defaulting to 0 on drivers before 512.800 and by `ds_forget` at each pass begin (#845, closed).
 - **No program missing:** `DM_NVN_SHDUMP` runs on both drivers found no shader outside the map.
@@ -58,24 +58,23 @@ The US release (`0100D2D0190A4000`) has a profile of its own, [0100D2D0190A4000]
 - The split decodes every CRI CPK entry it can: 19,116 `xfbin` entries in the CPKs are stored in a form that is not CRILAYLA and are not scanned (`[RED] ...: not CRILAYLA; not scanned`). By their names they hold models, effects and UI, not shader code, and the `DM_NVN_SHDUMP` runs above found no program missing from the map.
 - `data/scaleform_cache/GFxShaders.cache` holds no GLSLC output and `main` calls no `glProgramBinary`.
 
-<!-- PEANUTS begin: frame rate -->
+<!-- frame rate -->
 ## Frame rate (Android)
 
 Caps 20, 30, 40, 45 and 60, and Game owned. The game always runs its logic at 60 fixed steps a second (its own setting picks 30 or 60 frames a second). The profile ports FPSLocker-Warehouse's frame-skip plan for update 1.7.1 (`SaltySD/plugins/FPSLocker/patches/<title ID>/1DB3976BC6F11C20.yaml`) to 1.70's main `48ece454b61412b9fb46fab2be3f5ef7`. The game is held in its 60 mode, and at each frame start the elapsed time decides how many logic steps run (one to four) before the frame is drawn. Button edges are held back until the last step, the layer-job wait runs only in the first step, the deferred particle task runs only in the last, the particle delete queue takes each effect once, and Scaleform movies get at least 1/30 s in a frame with a button press. While a movie plays, the game goes back to its own 30 mode for one step a frame, because its movie playback flickers in the 60 mode.
 
-The 1.7.1 plan's ten hook sites and twelve game functions and globals were found in 1.70 by code shape: code sits 0x300 below 1.7.1 and data 0x1010 below. The rows are `fpslocker_plan` rows: 264 helper instructions in the auxiliary code page, one data default and 15 hooks, each checked against its 1.70 word before anything is written. Game owned writes none of them. The plan needs more than the old 128-row limit (`FPW_PLAN_ROWS` in `dm/host/fpslocker_plan.h` is 512).
+The 1.7.1 plan's ten hook sites and twelve game functions and globals were found in 1.70 by code shape: code sits 0x300 below 1.7.1 and data 0x1010 below. The rows are `fpslocker_plan` rows: 264 helper instructions in the auxiliary code page, one data default and 15 hooks, each checked against its 1.70 word before anything is written. Game owned writes none of them. The plan needs more than the old 128-row limit (`FPW_PLAN_ROWS` in `engine/host/fpslocker_plan.h` is 512).
 
 Caps above 60 are not offered. The logic is fixed at 60 steps a second, so a higher cap would either run the game too fast or repeat frames. Frame generation (LSFG) is the way to show more than 60.
 
 Tested on an AYN Thor (Turnip 27.0.0-R2) with the US release: the plan applied (`main: reviewed FPS code plan: 280 words; selected`), the game ran at 59.6 to 59.8 fps at the 60 cap with no crash in a short session, and the owner found it fine. Not yet measured: the game speed at each cap (10 game seconds in 10 s), the 20 to 45 caps, and a movie.
-<!-- PEANUTS end -->
 
 ## Found on this game
 
-- [A material's body invisible or black: NVN_FORMAT_BGR5A1 had no Vulkan format](../../../peanuts-docs/reference/rendering.md#a-materials-body-invisible-or-black-nvn_format_bgr5a1-had-no-vulkan-format)
-- [An NVN game whose UI draws with OpenGL through EGL (Android)](../../../peanuts-docs/reference/rendering.md#an-nvn-game-whose-ui-draws-with-opengl-through-egl-android) (#847)
-- [Effects in 32x32 cells on Qualcomm's driver: a draw that writes no colour gets wrong pixel shader inputs](../../../peanuts-docs/reference/rendering.md#effects-in-32x32-cells-on-qualcomms-driver-a-draw-that-writes-no-colour-gets-wrong-pixel-shader-inputs) (#850)
-- [Host calls on small guest stacks](../../../peanuts-docs/reference/memory.md#host-calls-on-small-guest-stacks): the 9th and 10th arguments of the GL wrappers (#843)
+- [A material's body invisible or black: NVN_FORMAT_BGR5A1 had no Vulkan format](../../peanuts-docs/reference/rendering.md#a-materials-body-invisible-or-black-nvn_format_bgr5a1-had-no-vulkan-format)
+- [An NVN game whose UI draws with OpenGL through EGL (Android)](../../peanuts-docs/reference/rendering.md#an-nvn-game-whose-ui-draws-with-opengl-through-egl-android) (#847)
+- [Effects in 32x32 cells on Qualcomm's driver: a draw that writes no colour gets wrong pixel shader inputs](../../peanuts-docs/reference/rendering.md#effects-in-32x32-cells-on-qualcomms-driver-a-draw-that-writes-no-colour-gets-wrong-pixel-shader-inputs) (#850)
+- [Host calls on small guest stacks](../../peanuts-docs/reference/memory.md#host-calls-on-small-guest-stacks): the 9th and 10th arguments of the GL wrappers (#843)
 
 ## Open
 

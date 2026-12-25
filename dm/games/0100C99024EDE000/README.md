@@ -1,12 +1,13 @@
 # Mega Man Star Force Legacy Collection (`0100C99024EDE000`)
+<!-- games table row: sdk=20.5.15 | engine=RE Engine (Capcom), Havok, Wwise | comment=PEANUTS: Peanuts-only profile -->
 
-<!-- PEANUTS: Peanuts-only profile (Banana Native has none for this title) -->
+<!-- Peanuts-only profile (Banana Native has none for this title) -->
 
 Capcom's *Mega Man Star Force Legacy Collection* (RE Engine, Havok, Wwise, SDK `20.5.15`, NVN).
 
 ## Status
 
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- on the 0.1.10 release list -->
 
 On Turnip T30, played the collection launcher (3D Mega Man), and Star Force 1, 2 and 3: overworld, encounter transitions and 3D battles at 60 fps, GPU busy p50/p90 2.3/4.5 ms in menus and 3.7–3.9 ms in gameplay and encounters. A fresh save is created on first boot, and saving and loading work. It needs the NVN virtual-pool buffers (#883) to draw 3D and the two-argument `InitializeGesture` (#912) to boot.
 
@@ -35,7 +36,7 @@ The NPDM declares 20 MB of system resource (`sys_resource 0x1400000`) and RE Eng
 ## Host fixes found on this game
 
 - **Save data at first boot:** no host change needed. The game's NACP sets `StartupUserAccount` (0x3025) to `1` (Required), so its save exists at launch as on a Switch. On an empty save folder the game asks `IsSaveDataExisting` once, hears yes, mounts, and creates and commits its save with the host's default answer.
-- **`nn::hid::InitializeGesture(int, int)` (`dm/host/hle_hid.c`):** SDK `20.5.15` imports the two-argument overload (`_ZN2nn3hid17InitializeGestureEii`); without an HLE hook the SDK version calls `sm::Initialize` and aborts with Result `0xe15`.
+- **`nn::hid::InitializeGesture(int, int)` (`engine/host/hle_hid.c`):** SDK `20.5.15` imports the two-argument overload (`_ZN2nn3hid17InitializeGestureEii`); without an HLE hook the SDK version calls `sm::Initialize` and aborts with Result `0xe15`.
 
 ## Frame rate
 

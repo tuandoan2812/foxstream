@@ -1,4 +1,5 @@
 # INAZUMA ELEVEN: Victory Road (`0100B36008F90000`)
+<!-- games table row: sdk=20.5.15 | engine=LEVEL5's engine, CRIWARE -->
 
 Update 7.0.0 (v1048576) over the base game, SDK 20.5.15. LEVEL5's engine on NVN, CRIWARE audio and movies (`subsdk0` is NintendoSDK_movie). Modules `main`, `subsdk0` and `sdk`. The base game alone stops at START GAME with "Please apply the latest update" (igawa6/peanuts-native#242), so the profile registers the update only.
 
@@ -25,7 +26,7 @@ Update 7.0.0 (v1048576) over the base game, SDK 20.5.15. LEVEL5's engine on NVN,
 
 ## Frame rate
 
-The game holds 30 fps on the Switch (present interval 2) behind its own FPS lock. FPSLocker Warehouse's 7.0.0 file (`61AF58DCEA549EFA`) clears the lock flag, the byte at `main+0x3bc8917` (`main+0xcba388`, `ldrb w8, [x22, #0x3f]`, reads it beside `+0x3e` and the mode byte `+0x42`): the profile's `fpslocker` `zero_u8` row (a byte cleared at any address with an atomic byte store, `fpslocker_rows.h` `fpw_apply_bytes`), with `present_interval display`, a default limit of 60 and opt-in 90 / 120 (method D, [FPS-METHODS.md](../../../peanuts-docs/development/FPS-METHODS.md)). On an AYN Thor (Turnip 27.0.0-R2) in the school: 60 cap 58.7-59.8 fps (GPU 12.8-14 ms, about 750-950 draws), 30 cap 29.8 fps; the game looked to run at its normal speed at 30, 45 and 60 (watched by the owner, not timed against a clock). 90 and 120 run at the panel's 60 Hz once a cap of 60 or less has set it. The Warehouse file's dynamic-resolution patch (a code patch at `main+0xcbeabc` that points the resolution target at the FPS target) is not ported.
+The game holds 30 fps on the Switch (present interval 2) behind its own FPS lock. FPSLocker Warehouse's 7.0.0 file (`61AF58DCEA549EFA`) clears the lock flag, the byte at `main+0x3bc8917` (`main+0xcba388`, `ldrb w8, [x22, #0x3f]`, reads it beside `+0x3e` and the mode byte `+0x42`): the profile's `fpslocker` `zero_u8` row (a byte cleared at any address with an atomic byte store, `fpslocker_rows.h` `fpw_apply_bytes`), with `present_interval display`, a default limit of 60 and opt-in 90 / 120 (method D, [FPS-METHODS.md](../../peanuts-docs/development/FPS-METHODS.md)). On an AYN Thor (Turnip 27.0.0-R2) in the school: 60 cap 58.7-59.8 fps (GPU 12.8-14 ms, about 750-950 draws), 30 cap 29.8 fps; the game looked to run at its normal speed at 30, 45 and 60 (watched by the owner, not timed against a clock). 90 and 120 run at the panel's 60 Hz once a cap of 60 or less has set it. The Warehouse file's dynamic-resolution patch (a code patch at `main+0xcbeabc` that points the resolution target at the FPS target) is not ported.
 
 ## Rendering
 
@@ -40,11 +41,11 @@ The game holds 30 fps on the Switch (present interval 2) behind its own FPS lock
 
 ## Importing
 
-The 7.0.0 update's large NCZ has 157,670 ranges, past the importer's limit of 65,536 (`NCZ_MAXSEC` in `dm/peanuts/import/nx_ncz.c`): the import stops with "has a bad range table (157670 ranges): the file is damaged", though nsz verifies the file. Decompressed to an NSP first, it imports.
+The 7.0.0 update's large NCZ has 157,670 ranges, past the importer's limit of 65,536 (`NCZ_MAXSEC` in `engine/peanuts/import/nx_ncz.c`): the import stops with "has a bad range table (157670 ranges): the file is damaged", though nsz verifies the file. Decompressed to an NSP first, it imports.
 
 ## Open
 
 - A match, Qualcomm's driver, prewarm seed.
 - The importer's NCZ range limit.
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK). <!-- on the 0.2.0 release list -->

@@ -30,6 +30,7 @@
 #include <time.h>
 
 __attribute__((weak)) void dm_guest_frame_tick(void) {}
+__attribute__((weak)) void fox_peanuts_tick(void);
 
 // ---------- The window ----------
 static pthread_mutex_t g_pmu = PTHREAD_MUTEX_INITIALIZER;
@@ -1328,6 +1329,7 @@ static void *present_main(void *arg) {
 #endif
         if (it.own) vka_tex_drop(it.src);   // (present_one keeps its own reference while its copy runs)
         if (shown) dm_guest_frame_tick();
+        if (shown && fox_peanuts_tick) fox_peanuts_tick();
         if (!shown || !V.display_timing) pres_note(it.ticket, shown ? now_ns() / 1e9 : -1);
         vka_fps_note(shown, 0);
         pthread_mutex_lock(&g_pmu);

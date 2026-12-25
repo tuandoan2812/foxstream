@@ -781,7 +781,13 @@ public final class PackService extends Service {
                 // writes the library without the shaders this build of the game lacks, counted in one [RED] line of shaders.log
                 String bad = splitMatchesProfile(j, split);
                 if (bad != null) return bad;
-                tool = "dm/gfx/tools/vk_android_build.py";
+                File foxReuse = new File(PackNative.repo(), "dm/peanuts/reuse/shader_reuse.py");
+                if (!engine.simulated() && foxReuse.isFile()) {
+                    PackEngine.setenv("PN_REUSE_DIR", new File(getNoBackupFilesDir(), "reuse/" + j.titleId()).getPath());
+                    tool = "dm/peanuts/reuse/shader_reuse.py";
+                } else {
+                    tool = "dm/gfx/tools/vk_android_build.py";
+                }
                 argv = new String[] {"--target", "vulkan", new File(split, "pkg").getPath(), lib.getPath()};
                 // a profile with a selected set (shader_seen.tsv): only its keys, with their paired pixel shaders, as the Mac's selected build (android/SHADERS.md "Selected shaders")
                 selected = selection(j);

@@ -1,12 +1,13 @@
 # The Binding of Isaac: Afterbirth+ (`010021C000B6A000`)
+<!-- games table row: sdk=13.3.5 | engine=Nicalis' KAGE engine, shaders compiled at run time (GLSLC) | comment=PEANUTS: Peanuts-only profile -->
 
-<!-- PEANUTS: Peanuts-only profile (Banana Native has none for this title) -->
+<!-- Peanuts-only profile (Banana Native has none for this title) -->
 
 Nicalis' *The Binding of Isaac: Afterbirth+* with the *Repentance* DLC (`010021C000B6B001`): Nicalis' KAGE engine on NVN through `nn::gfx`, SDK `13.3.5`, NEX `4.6.6` online libraries.
 
 ## Status
 
-Plays (2026-11-30, AYN Thor, Turnip 27.0.0-R2): intro, title menu, character select, a new run, the first rooms with movement and attacks, sound. 59-60 fps in the menus, about 50-57 in rooms (GPU about 2 ms a frame; the long frames wait on the swapchain acquire). Packed on the PC from update 1.7.9b with the Repentance DLC: every module rewritten (main, subsdk0, subsdk1, sdk and the two NROs), 43 shaders from a device capture, all valid for `spirv-val`. On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK), with no readiness row. <!-- PEANUTS: on the 0.1.10 release list -->
+Plays (2026-11-30, AYN Thor, Turnip 27.0.0-R2): intro, title menu, character select, a new run, the first rooms with movement and attacks, sound. 59-60 fps in the menus, about 50-57 in rooms (GPU about 2 ms a frame; the long frames wait on the swapchain acquire). Packed on the PC from update 1.7.9b with the Repentance DLC: every module rewritten (main, subsdk0, subsdk1, sdk and the two NROs), 43 shaders from a device capture, all valid for `spirv-val`. On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK), with no readiness row. <!-- on the 0.1.10 release list -->
 
 ## Frame rate
 
@@ -24,7 +25,7 @@ Measured on the AYN Thor (Snapdragon 8 Gen 2), Android 13, Turnip 27.0.0-R2, 202
 
 - `main` is a small loader. The game is in two RomFS NROs, `.nro/AfterbirthPlus.nro` and `.nro/Repentance.nro` (`nn::ro`), which the pack rewrites as `nro0` / `nro1`. They import `movie::` from `subsdk1` (NintendoSDK_movie), so `modules` loads it.
 - No game file holds a compiled shader: the game compiles every shader at run time with its own GLSLC (`subsdk0`), from GLSL strings in the NROs and `resources/shaders/*.vs` / `*.fs` in the RomFS. The PC split therefore gives `shaders: 0`.
-- Shaders: 43 (23 pixel, 20 vertex), every one a GLSLC output captured on an AYN Thor with `DM_GLSLC_CAPTURE` (`dm/host/hle_glslc.c`) and read by `shader_split.py` from `glslc_capture/` (`/glslc_capture/=runtime` in `shader_groups`, as for Fire Emblem: Three Houses). All 43 are compiled during boot; a run to the menus added none. The PC builder refuses the game unless `DM_GLSLC_CAPTURE` names such a folder.
+- Shaders: 43 (23 pixel, 20 vertex), every one a GLSLC output captured on an AYN Thor with `DM_GLSLC_CAPTURE` (`engine/host/hle_glslc.c`) and read by `shader_split.py` from `glslc_capture/` (`/glslc_capture/=runtime` in `shader_groups`, as for Fire Emblem: Three Houses). All 43 are compiled during boot; a run to the menus added none. The PC builder refuses the game unless `DM_GLSLC_CAPTURE` names such a folder.
 
 ## Open
 

@@ -1,4 +1,5 @@
 # Rhythm Heaven Groove (`0100D9F01D474000`)
+<!-- games table row: sdk=21.4.0 | engine=Nintendo's own 2D engine -->
 
 Base game 1.0.0 (v0), SDK 21.4.0, the newest SDK so far. Nintendo's own 2D engine on NVN; audio is the SDK's AudioRenderer (`sound/sm/**/*.cwv`). Modules `main` and `sdk`. Plays on the iPhone, handheld with Boost.
 
@@ -61,10 +62,10 @@ One BNSH, `shader/shader_NX.bnsh` (2 vertex and 33 pixel shaders, all 2D), with 
 
 General host changes first needed here; each applies to every game:
 
-- **Initial content of `CPU_NO_ACCESS` pools** (`tex_init_fill`) and **linear textures in any pool** (`tex_linear`): [A pool's storage at creation is its textures' content](../../../peanuts-docs/reference/nvn-objects.md#a-pools-storage-at-creation-is-its-textures-content), [Linear textures in CPU-visible pools](../../../peanuts-docs/reference/nvn-objects.md#linear-textures-in-cpu-visible-pools).
-- **Truncated automatic block height** (`pick_tile(ah * 3 / 16)` in `nvn_tex.c`): [Automatic block height truncates](../../../peanuts-docs/reference/rendering.md#automatic-block-height-truncates).
-- **SDK 21's DSP command list without magic** (`capture` in `hle_audren.c`), **`pl::GetSharedFont`** for every font at once (`hle_sdk16.c`) and **`vi::GetDefaultDisplayPanelIdentifier`** (`hle_vi.c`): [SDK 21 DSP command header without a magic](../../../peanuts-docs/reference/audio.md#sdk-21-dsp-command-header-without-a-magic), [Shared fonts requested all at once](../../../peanuts-docs/reference/services.md#shared-fonts-requested-all-at-once), [Default display panel identifier](../../../peanuts-docs/reference/services.md#default-display-panel-identifier).
-- **`perf_mode`** (Boost whatever the operation mode, `hle_oe.c`): [dm/games/README.md, Keys](../README.md#keys).
+- **Initial content of `CPU_NO_ACCESS` pools** (`tex_init_fill`) and **linear textures in any pool** (`tex_linear`): [A pool's storage at creation is its textures' content](../../peanuts-docs/reference/nvn-objects.md#a-pools-storage-at-creation-is-its-textures-content), [Linear textures in CPU-visible pools](../../peanuts-docs/reference/nvn-objects.md#linear-textures-in-cpu-visible-pools).
+- **Truncated automatic block height** (`pick_tile(ah * 3 / 16)` in `nvn_tex.c`): [Automatic block height truncates](../../peanuts-docs/reference/rendering.md#automatic-block-height-truncates).
+- **SDK 21's DSP command list without magic** (`capture` in `hle_audren.c`), **`pl::GetSharedFont`** for every font at once (`hle_sdk16.c`) and **`vi::GetDefaultDisplayPanelIdentifier`** (`hle_vi.c`): [SDK 21 DSP command header without a magic](../../peanuts-docs/reference/audio.md#sdk-21-dsp-command-header-without-a-magic), [Shared fonts requested all at once](../../peanuts-docs/reference/services.md#shared-fonts-requested-all-at-once), [Default display panel identifier](../../peanuts-docs/reference/services.md#default-display-panel-identifier).
+- **`perf_mode`** (Boost whatever the operation mode, `hle_oe.c`): [games/README.md, Keys](../README.md#keys).
 
 ## Open
 
@@ -74,4 +75,4 @@ General host changes first needed here; each applies to every game:
 - Game speed was judged in play with the host sound-follow median above; a stopwatch timing of 10 game seconds was not done.
 - The Qualcomm run is bonus evidence at about 6.9 min; the release-length run is the Turnip run above.
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK). <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK). <!-- on the 0.2.0 release list -->

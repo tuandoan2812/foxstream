@@ -1,12 +1,13 @@
 # Unicorn Overlord, Asian release (`010054B01AD92000`)
+<!-- games table row: name=Unicorn Overlord, Asian release | sdk=16.2.4 | engine=Vanillaware's engine -->
 
-Update 1.05 (v262144) over the base game, SDK 16.2.4: the Korean / Chinese release, under its own title ID. Vanillaware's engine on NVN, as in the western release ([010069401ADB8000](../010069401ADB8000/README.md)), whose note covers the engine. Modules `main` and `sdk`. `sdk` is the western build (`12f16103…`); `main` (`9c3116f0…`) is not the western 1.05's (`c841ffe2…`), so the NSP script's lookup by main build ([`same_build`](../../../scripts/build_ipa_from_nsp.py)) does not find the western profile for it. On the Mac it plays from the logos through the title and a new game into the opening story scene, in Korean, with no red line. On Android a source-built Peanuts Native 0.1.11-dev app reaches the title menu on an AYANEO Pocket S2 with Turnip; longer play remains open. The IPA packs; not run on the iPhone yet.
+Update 1.05 (v262144) over the base game, SDK 16.2.4: the Korean / Chinese release, under its own title ID. Vanillaware's engine on NVN, as in the western release ([010069401ADB8000](../010069401ADB8000/README.md)), whose note covers the engine. Modules `main` and `sdk`. `sdk` is the western build (`12f16103…`); `main` (`9c3116f0…`) is not the western 1.05's (`c841ffe2…`), so the NSP script's lookup by main build ([`same_build`](../../scripts/build_ipa_from_nsp.py)) does not find the western profile for it. On the Mac it plays from the logos through the title and a new game into the opening story scene, in Korean, with no red line. On Android a source-built Peanuts Native 0.1.11-dev app reaches the title menu on an AYANEO Pocket S2 with Turnip; longer play remains open. The IPA packs; not run on the iPhone yet.
 
 ## What it needs
 
 The western profile's keys as they are: `mem_used 0x5c00000` and the 4 GB layout (`mem_reserve 0x100000000`, `mem_alias 0x10000000`, `mem_stack 0x10000000`, `app_pool 0xCD500000`), with this release's title ID and build row ([`game.tsv`](game.tsv)). The western note's [What it needs](../010069401ADB8000/README.md#what-it-needs) says why. The `sdk_patches.py` node area cut for `sdk` build `12f16103…` applies to it as to the western release.
 
-The 64 KB alignment of large allocations that the engine's ring heaps need is the host's default for every game since #2073 (`dm/host/sa_align.h`), so the profile no longer sets `alloc_big_align`.
+The 64 KB alignment of large allocations that the engine's ring heaps need is the host's default for every game since #2073 (`engine/host/sa_align.h`), so the profile no longer sets `alloc_big_align`.
 
 No `patches.py`, no `pad_layout` (the iPhone pad starts in the 2D layout).
 

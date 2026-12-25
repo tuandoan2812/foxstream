@@ -1,10 +1,11 @@
 # SONIC X SHADOW GENERATIONS - Sonic Generations (`01005EA01C0FC001`)
+<!-- games table row: build=1.1.0 (program 1) | sdk=17.5.3 | engine=Hedgehog Engine, CRIWARE -->
 
 Program 1 of [SONIC X SHADOW GENERATIONS](../01005EA01C0FC000/README.md) (`01005EA01C0FC000`), update 1.1.0 (v131072), SDK 17.5.3. Program 0 (Shadow Generations) starts it from its game select with `oe::ExecuteProgram(1, <64 bytes>)`. Modules `main`, `subsdk0` (NintendoSDK_movie) and `sdk`, the latter two the same builds as program 0's. Its files are the classic Hedgehog Engine's split archives (`.00`-`.07`, `.pfd`), CRIWARE audio and movies.
 
 ## Status
 
-Plays from SONIC X SHADOW GENERATIONS' card on an AYN Thor: its game select starts Sonic Generations in a new process, which reaches its intro and title screen at the game's own 30 fps (31.5 fps measured over 25 s), and holding B on that title ("Return to Game Select") starts program 0 again. No crash either way. It has no card of its own: one game, one card ([android/NUP.md](../../../peanuts-docs/development/android/NUP.md), Programs).
+Plays from SONIC X SHADOW GENERATIONS' card on an AYN Thor: its game select starts Sonic Generations in a new process, which reaches its intro and title screen at the game's own 30 fps (31.5 fps measured over 25 s), and holding B on that title ("Return to Game Select") starts program 0 again. No crash either way. It has no card of its own: one game, one card ([android/NUP.md](../../peanuts-docs/development/android/NUP.md), Programs).
 
 ## Tested on
 
@@ -39,4 +40,4 @@ Plays from SONIC X SHADOW GENERATIONS' card on an AYN Thor: its game select star
 - Frame rate: [FPSLocker](https://github.com/masagrator/FPSLocker-Warehouse) has a 1.1.0 patch for this program (`D91C67509C6AED8D`), not yet a profile row; the game holds its own 30.
 - Gameplay past the title screen (a stage), and Qualcomm's own driver.
 
-On the release list from 0.2.0 (`peanuts/release-titles.txt`, so in the default APK) as a program of its game, which has the card. <!-- PEANUTS: on the 0.2.0 release list -->
+On the release list from 0.2.0 (`release/release-titles.txt`, so in the default APK) as a program of its game, which has the card. <!-- on the 0.2.0 release list -->

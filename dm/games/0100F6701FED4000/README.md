@@ -1,7 +1,8 @@
 # The Legend of Heroes: Trails through Daybreak II (`0100F6701FED4000`)
+<!-- games table row: build=1.0.0 (base; bring-up) | sdk=17.5.6 | engine=Nihon Falcom | comment=PEANUTS -->
 
-<!-- PEANUTS: Android bring-up -->
-On the release list from 0.1.10 (`peanuts/release-titles.txt`, so in the default APK). Its `readiness.tsv` stays: `status bring-up` and the feature rows tell a player what the phone lacks. <!-- PEANUTS: on the 0.1.10 release list -->
+<!-- Android bring-up -->
+On the release list from 0.1.10 (`release/release-titles.txt`, so in the default APK). Its `readiness.tsv` stays: `status bring-up` and the feature rows tell a player what the phone lacks. <!-- on the 0.1.10 release list -->
 
 **Bring-up, base 1.0.0 only.** The base NACP reports 1.0.0 (`v0`); no updates are registered. The 64-bit executable uses NVN and Nintendo SDK 17.5.6. For a single-title Android test build, use `-PnxGames=0100F6701FED4000`. The profile is not a release compatibility claim.
 
@@ -11,7 +12,7 @@ The shader map has 4,471 distinct keys: 885 vertex, 3,539 pixel, 37 compute, fiv
 
 ## The descriptor pools
 
-The game uses three 1,048,576-entry texture pools. The Vulkan backend used to discard registrations outside the first range and let texture-base bits enter the sampler field. In a trace before the fix, the final composite's texture 386 changed from a 1920×1080 to a 640×360 source between frames 6442 and 6446, and the dialog draw's texture 393 from the 4096×4096 font atlas to a 64×64 image. See [Rotating texture pools select the wrong image](../../../peanuts-docs/reference/rendering.md#rotating-texture-pools-select-the-wrong-image) for the shared Vulkan fix.
+The game uses three 1,048,576-entry texture pools. The Vulkan backend used to discard registrations outside the first range and let texture-base bits enter the sampler field. In a trace before the fix, the final composite's texture 386 changed from a 1920×1080 to a 640×360 source between frames 6442 and 6446, and the dialog draw's texture 393 from the 4096×4096 font atlas to a 64×64 image. See [Rotating texture pools select the wrong image](../../peanuts-docs/reference/rendering.md#rotating-texture-pools-select-the-wrong-image) for the shared Vulkan fix.
 
 To check it: start a New Game on Normal, decline the optional import, and inspect the stationary recap dialog for flashing rectangles. Texture 386 in the final composite should resolve to the 1920×1080 target and texture 393 in the dialog to the font atlas.
 
@@ -30,3 +31,4 @@ This is early field control, not a compatibility claim: manual save/load, combat
 
 - **Qualcomm system driver (Adreno 740):** on the 0.1.8 runtime the device is lost (a submission returns -4) about 14 s after start, at frame 421 to 427, before the title screen, in 2 of 2 runs (cold and warm pipeline cache). Both runs log `compute pipeline a8c332caff006556: -13; its dispatches are skipped` first. On an earlier tree it was lost after the opening cinematic. Field gameplay is not reached on that driver. Use Turnip.
 - Water patch draws (tessellation) are not implemented; see `readiness.tsv`.
+- On Turnip the profile's `d16_pass_end` row ends the D16 shadow pass after pixel `e356305a9fe7e4de`, the shadow-cache stitch key of Trails in the Sky 1st Chapter that this game's shader map also holds, as the shared code did for that key before. Whether this game needs it was not checked.

@@ -1,10 +1,11 @@
 # The Walking Dead: The Complete First Season (`010029200B6AA000`)
+<!-- games table row: sdk=4.5.0 | engine=Telltale Tool | comment=PEANUTS: Peanuts-only profile -->
 
 Update `1.0.1` (`v65536`), SDK `4.5.0` (`nnSdk-4_5_0-Release`). Telltale Tool on NVN.
 
 ## Shaders
 
-70,466 shaders (69,566 pixel, 876 vertex, 24 compute) extracted from `WDG_nx_Shaders_mem.ttarch2` (`NCTT`/`4ATT` + `ZCTT` chunked Deflate `.t3fxpack`) via `ttarch2_jobs` / `ttarch2_shaders` in `dm/gfx/tools/shader_split.py`, with 24 compute facts in `shader_facts.tsv` and targeted file list `shader_files.tsv`.
+70,466 shaders (69,566 pixel, 876 vertex, 24 compute) extracted from `WDG_nx_Shaders_mem.ttarch2` (`NCTT`/`4ATT` + `ZCTT` chunked Deflate `.t3fxpack`) via `ttarch2_jobs` / `ttarch2_shaders` in `packer/shader_split.py`, with 24 compute facts in `shader_facts.tsv` and targeted file list `shader_files.tsv`.
 
 - 24 compute shaders have no code-area magic; the reader takes them from the control section's thread-group size (`+0x748`).
 

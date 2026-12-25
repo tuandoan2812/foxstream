@@ -1342,7 +1342,7 @@ public final class MainActivity extends Activity {
         sharpRow.value(GameUpscaler.sharpName(GameUpscaler.sharp(this)));
         sharpRow.view.setVisibility(GameUpscaler.mode(this) == GameUpscaler.MODE_FSR ? View.VISIBLE : View.GONE);
         drsRow.value(Prefs.DRS_NAMES[Prefs.drs(this)]);
-        lsfgRow.value(Lsfg.on(this) ? Lsfg.label(this, null) + (!Lsfg.nativeFg(this, null) && Lsfg.find(this) == null ? Tx.s(R.string.home_lossless_dll_missing) : "") : Tx.s(R.string.game_off));   // Native FG only without LSFG (Lsfg.engine)
+        lsfgRow.value(Lsfg.on(this) ? (Lsfg.missingRequiredDll(this, null, Lsfg.choice(this, null)) ? "Chưa có Lossless.dll (Tắt)" : Lsfg.label(this, null) + (!Lsfg.nativeFg(this, null) && Lsfg.find(this) == null ? Tx.s(R.string.home_lossless_dll_missing) : "")) : Tx.s(R.string.game_off));   // Native FG only without LSFG (Lsfg.engine)
         lookRow.value(GameSettings.touchLookValue(this, null));
         panelRow.value(Tx.arr(R.array.arr_panel_look)[Prefs.panelSize(this)] + " · " + Tx.arr(R.array.arr_panel_look)[Prefs.panelText(this)]);
         refreshPlayerLabel();
@@ -2683,6 +2683,7 @@ public final class MainActivity extends Activity {
         AlertDialog[] d = new AlertDialog[1];
         box.addView(new Ui.Setting(this, "📁", Tx.s(R.string.add_folder), v -> { d[0].dismiss(); pickGamesFolder(); }).value(Tx.s(R.string.add_folder_text)).chevron(this).view);
         box.addView(new Ui.Setting(this, "📄", Tx.s(R.string.add_file), v -> { d[0].dismiss(); file.run(); }).value(Tx.s(access ? R.string.add_file_text_here : R.string.add_file_text)).chevron(this).view);
+        box.addView(new Ui.Setting(this, "\uD83D\uDCE6", "Import NSP / XCI / NSZ / XCZ \u2192 .nup", v -> { d[0].dismiss(); FoxImporter.open(this); }).value("Gi\u1EA3i m\u00E3 tr\u1EF1c ti\u1EBFp b\u1EB1ng prod.keys ngay tr\u00EAn \u0111i\u1EC7n tho\u1EA1i (Peanuts Importer)").chevron(this).view);
         if (access) box.addView(new Ui.Setting(this, "🔓", Tx.s(R.string.home_allow_all_files_access), v -> { d[0].dismiss(); openAccessSettings(); }).value(Tx.s(R.string.add_access_text)).chevron(this).view);
         d[0] = Ui.sheet(this, Tx.s(R.string.home_add_game), box).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
     }
@@ -2855,6 +2856,7 @@ public final class MainActivity extends Activity {
                 savePipelines(id, data.getData());
             return;
         }
+        if (FoxImporter.activityResult(this, request, result, data)) return;
         if (Ondevice.activityResult(this, request, result, data)) return;
         if (Covers.activityResult(this, request, result, data)) return;
         if (request == ReadinessActivity.REQUEST) { if (result == ReadinessActivity.FIX_DRIVER) GpuDriver.dialog(this, PICK_DRIVER); return; }   // its "Pick a GPU driver"
@@ -2895,6 +2897,8 @@ public final class MainActivity extends Activity {
         if (request == PICK_DLL) {
             String err = Lsfg.install(this, data.getData());
             Toast.makeText(this, err == null ? Tx.s(R.string.home_lossless_dll_installed) : Tx.s(R.string.home_lossless_dll_not_installed, err), Toast.LENGTH_LONG).show();
+            if (err == null && afterPickDll != null) { Runnable r = afterPickDll; afterPickDll = null; r.run(); }
+            refreshSettings();
             return;
         }
         String path = PathUtil.treeToPath(data.getData());
@@ -2910,7 +2914,7 @@ public final class MainActivity extends Activity {
      * A picked game: one .nup, one dump folder (base/exefs/main.npdm or exefs/main.npdm), or a folder that holds games (PackFind.gamesIn: its .nup files and
      * dump subfolders), all of which are added (addAll); a folder with one game is that game
      */
-    private void gamePicked(File game) {
+    void gamePicked(File game) {
         if (relinkFor != null) { Game g = relinkFor; relinkFor = null; relinkTo(g, game); return; }
         if (Nup.isNup(game) || Nup.wrongCase(game)) { nupPicked(game); return; }
         if (Pack.npdmOf(game) != null) { addAll(List.of(game), true); return; }
@@ -3430,6 +3434,13 @@ public final class MainActivity extends Activity {
     }
 
     /** Frame generation's settings and the Lossless.dll found (or a manual pick when it is in none of the known places) */
+    private Runnable afterPickDll;
+    void pickLosslessDll(Runnable after) {
+        this.afterPickDll = after;
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        startActivityForResult(i, PICK_DLL);
+    }
+
     private void frameGen() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
