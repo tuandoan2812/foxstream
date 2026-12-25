@@ -790,7 +790,7 @@ public final class PackService extends Service {
                 }
                 argv = new String[] {"--target", "vulkan", new File(split, "pkg").getPath(), lib.getPath()};
                 // a profile with a selected set (shader_seen.tsv): only its keys, with their paired pixel shaders, as the Mac's selected build (android/SHADERS.md "Selected shaders")
-                selected = selection(j);
+                selected = j.tryAnyway() ? null : selection(j);
                 // a split without some of the profile's optional shaders (shader_optional.tsv, splitMatchesProfile): the key list is the map's (or the selection's) other
                 // keys, so vk_android_build.py with DMSH_VK_REQUIRE_ALL=1 neither stops on them nor passes a shader that did not build
                 // (or the shaders only another version in the profile's shader_versions has, ShaderLibs.otherVersionKeys: a dump of one of the versions the tables are the union of)
@@ -880,10 +880,10 @@ public final class PackService extends Service {
         PackEngine.setenv("DM_SPLIT_DUMP", s.equals("split") ? dump.getPath() : "");
         // a profile with a selected set: the split keeps the code of only those shaders (and their pixel shaders), as the shaders step builds only them; a full
         // package of Pokopia held 4.3 GB and its scan ran out of memory (docs/reference/memory.md, A shader split that keeps every shader's code in memory)
-        PackEngine.setenv("DM_SPLIT_SELECTED", s.equals("split") && selection(j) != null ? "1" : "0");
+        PackEngine.setenv("DM_SPLIT_SELECTED", s.equals("split") && !j.tryAnyway() && selection(j) != null ? "1" : "0");
         // the split reads only the files the profile's shader_map.tsv names when the dump's build is the profile's, and keeps that result only when its tables are the
         // profile's; otherwise it scans every file (android/SHADERS.md, Targeted split)
-        PackEngine.setenv("DM_SPLIT_TARGETED", "1");
+        PackEngine.setenv("DM_SPLIT_TARGETED", j.tryAnyway() ? "0" : "1");
         PackEngine.setenv("DM_PACKER_COMMIT", BuildConfig.NX_COMMIT);   // pack.tsv's packer: no repository on the phone to ask
         PackEngine.setenv("NX_PACK_WORK", od.getPath());
         PackEngine.setenv("NX_PACK_VERSION", v);
@@ -912,6 +912,20 @@ public final class PackService extends Service {
         PackEngine.setenv("SPIRV_VAL", "libSPIRV-Tools-shared.so");
         // a library without every shader is a failed step, never a finished one; with Try anyway (the player's choice, warned that parts may not show) it is written
         PackEngine.setenv("DMSH_VK_REQUIRE_ALL", j.tryAnyway() ? "0" : "1");
+        if (j.tryAnyway() && s.equals("shaders")) {
+            File adRoot = new File(od, "adaptive-games");
+            File adGame = new File(adRoot, j.titleId());
+            adGame.mkdirs();
+            File srcTsv = new File(PackNative.repo(), "dm/games/" + j.titleId() + "/game.tsv");
+            if (srcTsv.isFile()) {
+                try { Files.copy(srcTsv.toPath(), new File(adGame, "game.tsv").toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING); } catch (IOException ignored) {}
+            }
+            PackEngine.setenv("DM_GAMES_DIR", adRoot.getPath());
+            PackEngine.setenv("DM_GAMES_FIRST", "1");
+        } else {
+            PackEngine.setenv("DM_GAMES_DIR", "");
+            PackEngine.setenv("DM_GAMES_FIRST", "");
+        }
         // On the Thor, three calls or 128-shader batches showed no reliable speedup. Reset both defaults for each job;
         // ondevice/env.txt may override them below.
         PackEngine.setenv("DMSH_VK_XLATE_J", "2");

@@ -859,7 +859,8 @@ def split_shaders(a, g, vdir, pkg, parts=None, aoc=(), nros=None):   # parts: th
         rc = subprocess.run([py, str(SPLIT), *args], env=env).returncode
     if rc: raise Error(f'shader_split.py exit code {rc}')
     if not map_keys(tmp / 'shader_map.tsv') and not no_nvn_shaders(g): raise Error(empty_split(g, rd, tmp, pkg.with_name('split.log') if embedded else None))   # no shader read is a failure, not an empty library
-    if (g.dir / 'shader_map.tsv').is_file():
+    prefer_split = os.environ.get('DMSH_VK_PREFER_SPLIT') == '1'
+    if (g.dir / 'shader_map.tsv').is_file() and not prefer_split:
         want, have = map_keys(g.dir / 'shader_map.tsv'), map_keys(tmp / 'shader_map.tsv')
         missing = sorted(want - have)
         ver = getattr(a, 'pack_ver', None)   # the dump's version: the shaders only another listed version has may be lacking (may_lack)
@@ -872,7 +873,7 @@ def split_shaders(a, g, vdir, pkg, parts=None, aoc=(), nros=None):   # parts: th
             if (g.dir / f).is_file() and table_lines(g.dir / f) != table_lines(tmp / f):   # the comment lines name the game and the split's wording at the time
                 print(f'shaders: the dump\'s {f} differs from the profile\'s ({len(have - want)} shaders more); the library is the profile\'s, its shaders found in the package by key')
     shutil.rmtree(pkg, ignore_errors=True); (tmp / 'pkg').rename(pkg)
-    absent = sorted(want - have) if (g.dir / 'shader_map.tsv').is_file() else []   # the keys only another registered build has (shader_optional.tsv): listed for a library build to leave out
+    absent = sorted(want - have) if ((g.dir / 'shader_map.tsv').is_file() and not prefer_split) else []   # the keys only another registered build has (shader_optional.tsv): listed for a library build to leave out
     if absent:
         (pkg / '_absent.tsv').write_text(''.join(k + '\n' for k in absent))
         print(f'shaders: {len(absent)} of the profile\'s {len(want)} shaders are not in this dump (they belong to another registered build or listed version of the game, '
@@ -931,7 +932,18 @@ def pack_shaders(a, g, work, out, vdir, parts=None, aoc=()):
         print(f'shaders: building the Vulkan library {lib} from {pkg} with {py} (J={a.J}; about 10 minutes on DKB)', flush=True)
         swork = shader_work(a, work); swork.mkdir(parents=True, exist_ok=True)   # beside a --shader-cache folder (shader_work)
         env = child_env(DM_GAME=g.id, J=str(a.J), WORK=str(swork))
-        keys = selected_keys(g.dir)   # a profile with a selected set (shader_seen.tsv): only its shaders, as the phone builds them (PackService, ShaderLibs.selection)
+        prefer_split = os.environ.get('DMSH_VK_PREFER_SPLIT') == '1'
+        if prefer_split:
+            ad_root = swork / 'adaptive-games'
+            ad_game = ad_root / g.id
+            ad_game.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(g.dir / 'game.tsv', ad_game / 'game.tsv')
+            env['DM_GAMES_DIR'] = str(ad_root)
+            env['DM_GAMES_FIRST'] = '1'
+            env['DMSH_VK_REQUIRE_ALL'] = '0'
+            keys = None
+        else:
+            keys = selected_keys(g.dir)   # a profile with a selected set (shader_seen.tsv): only its shaders, as the phone builds them (PackService, ShaderLibs.selection)
         if keys is not None:
             if not keys: raise Error(f'the profile\'s shader_seen.tsv names none of the shaders of its shader_map.tsv')
             print(f'shaders: the profile selects {len(keys):,} shaders (shader_seen.tsv) and the pixel shaders paired with them, as the phone builds', flush=True)

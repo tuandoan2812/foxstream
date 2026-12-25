@@ -5555,66 +5555,6 @@ def scan_file_in(args):
     if head[:4] == DCX:   # a loose FromSoftware container (The Duskbloods Network Test, Elden Ring: Tarnished Edition): decoded, then scanned as the archive it holds (scan_blob), whatever its name
         with open(path, 'rb') as f: scan_blob(f.read(), '/' + rel, found)
         return rel, uniq_keys(found), var_pairs(found), trees
-    if head[:4] == DCX:
-        if rel.lower().endswith(('.shaderbnd.dcx', '.shaderbdlebnd.dcx')):
-            with open(path, 'rb') as f: dcx_bnd4_shaders(f.read(), '/' + rel, found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if head[:4] == DCX:
-        if rel.lower().endswith(('.shaderbnd.dcx', '.shaderbdlebnd.dcx')):
-            with open(path, 'rb') as f: dcx_bnd4_shaders(f.read(), '/' + rel, found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if head[:4] == DCX:
-        if rel.lower().endswith(('.shaderbnd.dcx', '.shaderbdlebnd.dcx')):
-            with open(path, 'rb') as f: dcx_bnd4_shaders(f.read(), '/' + rel, found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if head[:4] == DCX:
-        if rel.lower().endswith(('.shaderbnd.dcx', '.shaderbdlebnd.dcx')):
-            with open(path, 'rb') as f: dcx_bnd4_shaders(f.read(), '/' + rel, found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if head[:4] == DCX:
-        if rel.lower().endswith(('.shaderbnd.dcx', '.shaderbdlebnd.dcx')):
-            with open(path, 'rb') as f: dcx_bnd4_shaders(f.read(), '/' + rel, found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if head[:4] == DCX:
-        if rel.lower().endswith(('.shaderbnd.dcx', '.shaderbdlebnd.dcx')):
-            with open(path, 'rb') as f: dcx_bnd4_shaders(f.read(), '/' + rel, found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if head[:4] == DCX:
-        if rel.lower().endswith(('.shaderbnd.dcx', '.shaderbdlebnd.dcx')):
-            with open(path, 'rb') as f: dcx_bnd4_shaders(f.read(), '/' + rel, found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if head[:4] == DCX:
-        if rel.lower().endswith(('.shaderbnd.dcx', '.shaderbdlebnd.dcx')):
-            with open(path, 'rb') as f: dcx_bnd4_shaders(f.read(), '/' + rel, found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if head[:4] == DCX:
-        if rel.lower().endswith(('.shaderbnd.dcx', '.shaderbdlebnd.dcx')):
-            with open(path, 'rb') as f: dcx_bnd4_shaders(f.read(), '/' + rel, found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if head[:4] == DCX:
-        if rel.lower().endswith(('.shaderbnd.dcx', '.shaderbdlebnd.dcx')):
-            with open(path, 'rb') as f: dcx_bnd4_shaders(f.read(), '/' + rel, found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if head[:4] == DCX:
-        if rel.lower().endswith(('.shaderbnd.dcx', '.shaderbdlebnd.dcx')):
-            with open(path, 'rb') as f: dcx_bnd4_shaders(f.read(), '/' + rel, found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if head[:4] == DCX:
-        if rel.lower().endswith(('.shaderbnd.dcx', '.shaderbdlebnd.dcx')):
-            with open(path, 'rb') as f: dcx_bnd4_shaders(f.read(), '/' + rel, found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if head[:4] == DCX:
-        if rel.lower().endswith(('.shaderbnd.dcx', '.shaderbdlebnd.dcx')):
-            with open(path, 'rb') as f: dcx_bnd4_shaders(f.read(), '/' + rel, found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if head[:4] == DCX:
-        if rel.lower().endswith(('.shaderbnd.dcx', '.shaderbdlebnd.dcx')):
-            with open(path, 'rb') as f: dcx_bnd4_shaders(f.read(), '/' + rel, found)
-        return rel, uniq_keys(found), var_pairs(found), trees
-    if head[:4] == DCX:
-        if rel.lower().endswith(('.shaderbnd.dcx', '.shaderbdlebnd.dcx')):
-            with open(path, 'rb') as f: dcx_bnd4_shaders(f.read(), '/' + rel, found)
-        return rel, uniq_keys(found), var_pairs(found), trees
     if head[:4] == BND2:   # a Criterion Bundle 2 (Need for Speed: Hot Pursuit Remastered's SHADERS.BNDL): GLSLC outputs in its zlib resources (bnd2_shaders)
         found += bnd2_shaders(open(path, 'rb').read(), '/' + rel)
         return rel, uniq_keys(found), var_pairs(found), trees
