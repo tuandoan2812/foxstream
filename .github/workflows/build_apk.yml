@@ -222,7 +222,7 @@ jobs:
             VCODE=$((1000 + GITHUB_RUN_NUMBER))
             GRADLE_ARGS+=(
               "-PnxLive=true"
-              "-PnxVersion=${REL_VER#v}"
+              "-PnxVersion=${REL_VER#[vr]}"
               "-PnxVersionCode=$VCODE"
               "-PnxReleaseKind=$EFFECTIVE_KIND"
             )
@@ -281,8 +281,8 @@ jobs:
           UI_THEME: ${{ inputs.ui_theme }}
         run: |
           set -euo pipefail
-          CLEAN_VER="${REL_VER#v}"
-          TAG="v${CLEAN_VER}"
+          CLEAN_VER="${REL_VER#[vr]}"
+          TAG="r${CLEAN_VER}"
           EFFECTIVE_KIND="$REL_KIND"
           if [[ "$CLEAN_VER" == *-preview ]]; then
             EFFECTIVE_KIND="preview"
