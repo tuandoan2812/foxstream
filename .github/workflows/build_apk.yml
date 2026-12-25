@@ -9,7 +9,7 @@ on:
         default: "android"
         type: string
       game_scope:
-        description: "Phạm vi game (all = toàn bộ >255 game; switch2_fast = Switch 2 nhanh; personal_fast = danh sách riêng trong my_games.txt)"
+        description: "Phạm vi game (all = toàn bộ >300 game; switch2_fast = Switch 2 nhanh; personal_fast = danh sách riêng trong my_games.txt)"
         required: true
         default: "all"
         type: choice
@@ -35,7 +35,7 @@ on:
         default: ""
         type: string
       release_version:
-        description: "Phiên bản phát hành OTA (VD: 0.2.0 hoặc 0.2.0-preview). ĐỂ TRỐNG nếu chỉ muốn build APK Test"
+        description: "Phiên bản phát hành OTA (VD: 0.3.0 hoặc 0.3.0-preview). ĐỂ TRỐNG nếu chỉ muốn build APK Test"
         required: false
         default: ""
         type: string
@@ -60,7 +60,7 @@ jobs:
     steps:
       - name: Free unused runner disk space
         run: |
-          sudo rm -rf /opt/ghc /usr/local/share/boost /usr/local/lib/android/sdk/ndk/26* /usr/local/lib/android/sdk/ndk/27* || true
+          sudo rm -rf /opt/ghc /usr/local/share/boost /usr/local/lib/android/sdk/ndk/26* /usr/local/lib/android/sdk/ndk/27* /usr/local/lib/android/sdk/ndk/28* || true
           df -h /
 
       - name: Checkout source
@@ -95,15 +95,17 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      - name: Setup Android SDK & NDK 28.2.13676358
+      - name: Setup Android SDK 37.2, Build Tools 37.0.0, CMake 4.4.5 & NDK 30.0.16248370
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            "platforms;android-36" \
-            "build-tools;35.0.0" \
-            "cmake;3.22.1" \
-            "ndk;28.2.13676358"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          set -euo pipefail
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" \
+            "platforms;android-37.2" \
+            "build-tools;37.0.0" \
+            "cmake;4.4.5" \
+            "ndk;30.0.16248370"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
 
       - name: Cache ccache & Gradle
         uses: actions/cache@v4
@@ -112,18 +114,18 @@ jobs:
             ~/.cache/ccache
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: foxstream-ccache-${{ runner.os }}-${{ inputs.game_scope }}-${{ github.sha }}
+          key: foxstream-ccache-v2-${{ runner.os }}-${{ inputs.game_scope }}-${{ github.sha }}
           restore-keys: |
-            foxstream-ccache-${{ runner.os }}-${{ inputs.game_scope }}-
-            foxstream-ccache-${{ runner.os }}-all-
-            foxstream-ccache-${{ runner.os }}-
+            foxstream-ccache-v2-${{ runner.os }}-${{ inputs.game_scope }}-
+            foxstream-ccache-v2-${{ runner.os }}-all-
+            foxstream-ccache-v2-${{ runner.os }}-
 
       - name: Cache On-Device Stage (/tmp/foxstage)
         id: cache-stage
         uses: actions/cache@v4
         with:
           path: /tmp/foxstage/stage
-          key: foxstage-v1-${{ hashFiles('android/ondevice/**', 'dm/third_party/zstd-zbic/**', 'dm/gfx/tools/cra_unscramble.c', 'dm/gfx/tools/yaz0.c', 'dm/gfx/tools/dmsh_xlate_android/build_spirv_tools.sh') }}
+          key: foxstage-v2-ndk30-${{ hashFiles('android/ondevice/**', 'dm/third_party/zstd-zbic/**', 'dm/gfx/tools/cra_unscramble.c', 'dm/gfx/tools/yaz0.c', 'dm/gfx/tools/dmsh_xlate_android/build_spirv_tools.sh') }}
 
       - name: Prepare Online Dependencies (Mbed TLS & nghttp2)
         run: python3 scripts/fetch_online_deps.py
@@ -132,7 +134,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${{ steps.cache-stage.outputs.cache-hit }}" != "true" ]; then
-            echo "=== Building full /tmp/foxstage/stage ==="
+            echo "=== Building full /tmp/foxstage/stage (NDK 30 + native C Yaz0) ==="
             zsh android/ondevice/build.sh /tmp/foxstage all
           else
             echo "=== Stage cache hit! Checking libdmsh_xlate.so freshness ==="
@@ -145,7 +147,7 @@ jobs:
           fi
           rm -rf dm/gfx/tools/dmsh_xlate_android/obj
 
-      - name: Build FoxStream APK (Persistent Signing & Fox UI)
+      - name: Build FoxStream APK (Persistent Signing, Peanuts Core & Fox UI)
         env:
           CMAKE_C_COMPILER_LAUNCHER: ccache
           CMAKE_CXX_COMPILER_LAUNCHER: ccache
@@ -188,7 +190,6 @@ jobs:
             --ks-pass "android"
 
           if [ -n "$REL_VER" ]; then
-            # Tự động khớp quy tắc build.gradle: nếu version kết thúc bằng -preview thì release_kind phải là preview
             EFFECTIVE_KIND="$REL_KIND"
             if [[ "$REL_VER" == *-preview ]]; then
               EFFECTIVE_KIND="preview"
@@ -261,7 +262,7 @@ jobs:
           fi
 
           NOTES_FILE=$(mktemp)
-          printf "## FoxStream %s\nCài đè trực tiếp lên bản FoxStream cũ hoặc cập nhật ngay trong mục **Settings › Updates** của ứng dụng (giữ nguyên toàn bộ Save, Pack game và Driver).\n\n- Nhánh nguồn: \`%s\` (\`%s\`)\n- Phạm vi game: \`%s\`\n- Chủ đề giao diện: \`%s\`\n- GPU Driver khuyên dùng: mở **GPU Driver › Install… › Download…** và chọn mục đầu tiên **FoxStream Custom Turnip A8xx (tuandoan2812)**.\n\nUpdate type: %s\n" \
+          printf "## FoxStream %s\nCài đè trực tiếp lên bản FoxStream cũ hoặc cập nhật ngay trong mục **Settings › Updates** của ứng dụng (giữ nguyên toàn bộ Save, Pack game và Driver).\n\n- Nhánh nguồn: \`%s\` (\`%s\`)\n- Phạm vi game: \`%s\`\n- Chủ đề giao diện: \`%s\`\n- Tích hợp Peanuts Core Nhóm 1: Import NSP/XCI/NSZ/XCZ trên máy, Yaz0 C bản địa, Incremental Shader Reuse, Audio Sync & KGSL GPU Floor.\n- GPU Driver khuyên dùng: mở **GPU Driver › Install… › Download…** và chọn mục đầu tiên **FoxStream Custom Turnip A8xx (tuandoan2812)**.\n\nUpdate type: %s\n" \
             "$TAG" "$BUILD_REF" "${GITHUB_SHA:0:10}" "$GAME_SCOPE" "$UI_THEME" "$EFFECTIVE_KIND" > "$NOTES_FILE"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
