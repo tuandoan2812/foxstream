@@ -1,5 +1,5 @@
 # Pepper Grinder (Ahr Ech; Construct 2 game on MP2 Games' Chowdren runtime), SDK 16.2.4, NVN.
-# started from the NSP script's provisional profile; the shader group follows Baba Is You's (same runtime, shaders in the root Assets.dat).
+# PEANUTS: started from the NSP script's provisional profile; the shader group follows Baba Is You's (same runtime, shaders in the root Assets.dat).
 
 # ---- Identity ----
 title_id	0100B98019068000
@@ -31,10 +31,10 @@ app_pool	0xCD500000
 sys_resource	0x0
 
 # ---- Shader split ----
-# all shaders are GLSLC programs (vertex + pixel) inside the root Assets.dat
+# PEANUTS: all shaders are GLSLC programs (vertex + pixel) inside the root Assets.dat
 shader_groups	/Assets.dat=assets
 shader_note	Pepper Grinder shaders
 
 # ---- After the rewrite ----
-# used memory for the current rewritten modules, at least the default 64 MB (without it the game sizes its heap over its own code and crashes in nninitStartup)
+# used memory for the current rewritten modules, at least the default 64 MB (PEANUTS: without it the game sizes its heap over its own code and crashes in nninitStartup)
 mem_used	0x54f4000

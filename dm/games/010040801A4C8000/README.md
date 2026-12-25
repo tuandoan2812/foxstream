@@ -1,4 +1,5 @@
 # Blasphemous 2 (`010040801A4C8000`)
+<!-- games table row: sdk=15.3.2 | engine=Unity 2021.3.20f1 IL2CPP, FMOD -->
 
 Update 1.0.8 (v524288) over the base game, SDK 15.3.2, Unity 2021.3.20f1 IL2CPP with FMOD on NVN. Modules `main`, `subsdk0` (NintendoSDK_movie) and `sdk`. Plays on the Mac: title, Pilgrimage menu, a new game, opening H.264 cinematic with subtitles, awakening, movement into the weapon room, healing, Veredicto pickup, jumping and a weapon swing. Control testing deliberately stops there. The unsigned IPA is about 1.5 GB; iPhone/iPad validation remains open.
 
@@ -8,7 +9,7 @@ Update 1.0.8 (v524288) over the base game, SDK 15.3.2, Unity 2021.3.20f1 IL2CPP 
 |---|---|---|
 | `sys_resource 0x1000000` | [`game.tsv`](game.tsv) | The NPDM declares 16 MB of system resource, enabling virtual address memory |
 | 5 GB guest block, 4.375 GB alias region, 1 GB application pool | `game.tsv` | The initial Mac heap check sets no heap and reaches +4.26 GB of the alias region with the hardware pool. A 1 GB pool leaves room beside StandardAllocator for Unity's own address regions |
-| SDK-wide node-area and size-class alignment patches | `dm/tools/sdk_patches.py` | Applied to this SDK by the shared function matcher; no game-specific cut or host change |
+| SDK-wide node-area and size-class alignment patches | `packer/sdk_patches.py` | Applied to this SDK by the shared function matcher; no game-specific cut or host change |
 | `shader_groups /Data/=data` | `game.tsv` | The serialized files and Addressables bundles all live under `Data/` |
 
 ## Files and shaders
@@ -39,9 +40,9 @@ Keep the game focused during its opening cinematic. Unity pauses the sequence af
 
 Existing mechanisms used by this profile:
 
-- [The SDK's address-region node area](../../../docs/reference/memory.md#the-sdks-address-region-node-area).
-- [Size-class alignment doubles Unity's regions](../../../docs/reference/memory.md#size-class-alignment-doubles-unitys-regions).
-- [Unity's video planes and checking the movie path](../../../docs/reference/movies.md#unitys-video-planes-and-checking-the-movie-path).
+- [The SDK's address-region node area](../../peanuts-docs/reference/memory.md#the-sdks-address-region-node-area).
+- [Size-class alignment doubles Unity's regions](../../peanuts-docs/reference/memory.md#size-class-alignment-doubles-unitys-regions).
+- [Unity's video planes and checking the movie path](../../peanuts-docs/reference/movies.md#unitys-video-planes-and-checking-the-movie-path).
 
 ## Open
 

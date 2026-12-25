@@ -1,5 +1,5 @@
 # kind: evidence  Donkey Kong Country: Tropical Freeze shaders (Retro Studios SNVN / GLSLC in RomFS + main) → control section + code area keys (dm/gfx/tools/shader_split.py)
-# column 5 records where each key first appears, a copy in the game before one in an add-on; no PC shader pairing supplied
+# column 5 records where each key first appears; no PC shader pairing supplied
 package	index	stage	dm_ctl_sha16	source
 vs_main.bin	0	vertex	fc09916077af412e	main#GLSLC@0x153e040
 ps_main.bin	0	pixel	afbad2e6e5ecbabb	main#GLSLC@0x153f15c

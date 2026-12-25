@@ -1,4 +1,5 @@
 # Team Sonic Racing (`010092B0091D0000`)
+<!-- games table row: sdk=5.6.0 | engine=Sumo Digital's engine, Wwise -->
 
 Update 1.0.3 (v131072), SDK 5.6.0, on NVN (API 53.313; 4,516 shaders in Sumo's own containers). Modules `main`, `subsdk0` (the SDK's movie decoder) and `sdk`. Sumo Digital's own engine, with Wwise for sound (straight to `AudioOut`, six channels) and NEX / Pia for online play. The standard host and rewriter run this build with no game-specific fix: no shader overrides, rewriter cuts or host changes. The profile is the NSP script's provisional one, unchanged apart from its comments and app category ([What it needs](#what-it-needs)). Its shaders became readable with the Sumo container reader ([Found on this game](#found-on-this-game)). Only this update is registered in the profile.
 
@@ -37,8 +38,8 @@ On the Mac (2026-10-29): the Sumo Digital and Wwise logos with their movies, the
 
 ## Found on this game
 
-- Resolved: the shader split found no shaders: Sumo keeps them in container-relative `Ninty_NX` descriptors, loose `NVNsh` records and zlib-compressed `MuxFDMR` resources → [Sumo Ninty_NX shaders and MuxFDMR streams](../../../docs/reference/shaders.md#sumo-ninty_nx-shaders-and-muxfdmr-streams) ([seedds/nxnative#549](https://github.com/seedds/nxnative/pull/549)).
-- Resolved: an iPhone build after a `--platform mac` build removed the Mac shader libraries the Mac run command loads → [An iOS build after a Mac-only build kept no Mac libraries](../../../docs/reference/shaders.md#an-ios-build-after-a-mac-only-build-kept-no-mac-libraries).
+- Resolved: the shader split found no shaders: Sumo keeps them in container-relative `Ninty_NX` descriptors, loose `NVNsh` records and zlib-compressed `MuxFDMR` resources → [Sumo Ninty_NX shaders and MuxFDMR streams](../../peanuts-docs/reference/shaders.md#sumo-ninty_nx-shaders-and-muxfdmr-streams) ([seedds/nxnative#549](https://github.com/seedds/nxnative/pull/549)).
+- Resolved: an iPhone build after a `--platform mac` build removed the Mac shader libraries the Mac run command loads → [An iOS build after a Mac-only build kept no Mac libraries](../../peanuts-docs/reference/shaders.md#an-ios-build-after-a-mac-only-build-kept-no-mac-libraries).
 
 Otherwise it runs on mechanisms found on other games, including SDK 5's NVN and services and the six-channel `AudioOut` downmix: with sound on, 0 underruns, and no silent 5 ms block in 34 s of menu music (`DM_AUDIO_DUMP`).
 
