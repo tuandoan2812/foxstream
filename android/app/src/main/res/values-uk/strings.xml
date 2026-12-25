@@ -1056,6 +1056,7 @@
     <string name="second_screen_note">Автоматичний режим затемнює другий вбудований екран, коли бракує пам’яті. Режим «Завжди» робить це від початку гри. Зміни діятимуть із наступного запуску.</string>
     <string name="game_auto">Авто</string>
     <string name="game_memory_the_game_s_and">Пам\'ять: гри та телефона</string>
+    <string name="game_frametime_graph">Графік часу кадру</string>
     <string name="game_build_tag">Тег збірки</string>
     <string name="game_battery_temperature_and_level">Температура та рівень заряду батареї</string>
     <string name="game_cpu_clock_caps">Обмеження частот CPU</string>

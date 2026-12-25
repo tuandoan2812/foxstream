@@ -9,6 +9,12 @@
 // hle_nvn.c's frame statistics read (mtl_presented_time)
 #if defined(__ANDROID__)
 #include "vka.h"
+#ifdef NX_LSFG
+#include "lsfg/zero.h"
+#else
+#define zero_shown(d, a, r) ((void)0)
+#define zero_deadline(index) 0
+#endif
 #include <stdio.h>
 #include "vk_android.h"
 #include "../nvn/nvn_mtl.h"
@@ -641,15 +647,18 @@ static void ovl_draw(VkCommandBuffer cb, unsigned k, uint32_t idx) {
     }
     if (!g_ovl.img) return;
     int ew = (int)(rot_quarter(g_pre) ? g_ext.height : g_ext.width), eh = (int)(rot_quarter(g_pre) ? g_ext.width : g_ext.height);   // the display, as the user sees it
+    extern int peanuts_ovl_corner(int slot, int dflt) __attribute__((weak));
     vko_draw d[OVL_SLOTS]; int nd = 0, x0 = INT32_MAX, y0 = INT32_MAX, x1 = 0, y1 = 0;
-    for (int s = 0; s < OVL_SLOTS; s++)
-        if (vko_place((int)g_pre, (int)g_ext.width, (int)g_ext.height, ew, eh, g_ocorner[s], g_ovl.w_[s], g_ovl.h_[s], (int)g_ovl.w, (int)g_ovl.h, g_ovl.y[s], &d[nd])) {
+    for (int s = 0; s < OVL_SLOTS; s++) {
+        int corner = peanuts_ovl_corner ? peanuts_ovl_corner(s, g_ocorner[s]) : g_ocorner[s];
+        if (vko_place((int)g_pre, (int)g_ext.width, (int)g_ext.height, ew, eh, corner, g_ovl.w_[s], g_ovl.h_[s], (int)g_ovl.w, (int)g_ovl.h, g_ovl.y[s], &d[nd])) {
             if (d[nd].x < x0) x0 = d[nd].x;
             if (d[nd].y < y0) y0 = d[nd].y;
             if (d[nd].x + d[nd].w > x1) x1 = d[nd].x + d[nd].w;
             if (d[nd].y + d[nd].h > y1) y1 = d[nd].y + d[nd].h;
             nd++;
         }
+    }
     if (!nd) return;
     vka_img_barrier(cb, g_simg[idx], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     VkRenderingAttachmentInfo ca = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = g_sview[idx], .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -795,7 +804,7 @@ typedef struct {
     tex_t t;
     double period;
     int crop[4], has_crop;
-    uint64_t ticket, fence;
+    uint64_t ticket, fence, planned;
     vka_img *src;          // generated image or owned guest Vulkan swapchain image
     double hold;
     int fit_w, fit_h;      // game frame's crop size for a generated image, zero uses the image's own size
@@ -811,7 +820,11 @@ static void timing_poll(void) {
     if (!V.display_timing || !g_swap || !vk.vkGetPastPresentationTimingGOOGLE) return;
     VkPastPresentationTimingGOOGLE pt[16]; uint32_t n = 16;
     if (vk.vkGetPastPresentationTimingGOOGLE(V.dev, g_swap, &n, pt) < 0) return;
-    for (uint32_t i = 0; i < n; i++) { pres_note(pt[i].presentID, pt[i].actualPresentTime / 1e9); if (pt[i].actualPresentTime > g_vsync_ns) g_vsync_ns = pt[i].actualPresentTime; }
+    for (uint32_t i = 0; i < n; i++) {
+        pres_note(pt[i].presentID, pt[i].actualPresentTime / 1e9);
+        if (pt[i].actualPresentTime > g_vsync_ns) g_vsync_ns = pt[i].actualPresentTime;
+        zero_shown(pt[i].desiredPresentTime, pt[i].actualPresentTime, pt[i].presentID != 0);
+    }
     // Every 300 game frames: from the moment a frame's last submission was handed to the queue to its first refresh on screen (the host's share of the input latency)
     static double lat[300]; static int nl;
     for (uint32_t i = 0; i < n; i++) {
@@ -1131,7 +1144,9 @@ static int present_one(const pq_item *it) {
         // and with their hold under 1.5 refreshes (4x at 25 fps: 10 ms) they went out untimed, two landed in one refresh and the compositor dropped one (on the Portal
         // about 48 of 105 a second, mostly generated frames, so the screen showed little more than the game's own rate)
         if (g_fg_on && g_refresh_ns && period < g_refresh_ns) period = g_refresh_ns;
-        if (g_refresh_ns && (period > g_refresh_ns * 3 / 2 || g_fg_on)) {   // hold each image for its present period: the panel refreshes faster than the game presents
+        if (it->planned) {
+            want = it->planned;
+        } else if (g_refresh_ns && (period > g_refresh_ns * 3 / 2 || g_fg_on)) {   // hold each image for its present period: the panel refreshes faster than the game presents
             // Each time chained on the one before (vka_fgtime.h vkft_next). A game frame's first image at most one hold from now (DM_LSFG_PACE_GAME, live, on), still a
             // refresh after the image before: each time chained on the one before, a chain running ahead of the clock was never pulled back, and every image of every later
             // frame waited that much longer. (Timing it from when the GPU will have made the images, learned from the shown times, fed on itself: a late present thread
@@ -1318,11 +1333,12 @@ static void *present_main(void *arg) {
             gi.src = gen[g];
             gi.fit_w = it.has_crop && it.crop[2] > 0 && it.crop[3] > 0 ? it.crop[2] : (int)it.t.d.width;
             gi.fit_h = it.has_crop && it.crop[2] > 0 && it.crop[3] > 0 ? it.crop[3] : (int)it.t.d.height;
-            gi.has_crop = 0; gi.ticket = 0; gi.fence = gen_fence; gi.hold = hold; gi.first = !g;
+            gi.has_crop = 0; gi.ticket = 0; gi.fence = gen_fence; gi.hold = hold; gi.first = !g; gi.planned = zero_deadline((unsigned)g);
             vka_fps_note(present_one(&gi), 1);
         }
         it.first = !ng;
         it.hold = ng ? hold : game_period;
+        it.planned = g_fg_on ? zero_deadline((unsigned)ng) : 0;
         int shown = present_one(&it);
 #ifdef NX_LINUX
         if (shown) { g_hold.game = 1; if (g_hold.up && nx_linux_hold_over()) hold_free(); }

@@ -1038,6 +1038,7 @@
     <string name="second_screen_note">自動模式會在記憶體不足時讓另一個內建螢幕顯示黑畫面。選擇「一律」會從遊戲啟動時就顯示黑畫面。下次啟動遊戲時生效。</string>
     <string name="game_auto">自動</string>
     <string name="game_memory_the_game_s_and">記憶體：遊戲的和手機的</string>
+    <string name="game_frametime_graph">幀時間圖表</string>
     <string name="game_build_tag">版本標籤</string>
     <string name="game_battery_temperature_and_level">電池溫度和電量</string>
     <string name="game_cpu_clock_caps">CPU 頻率上限</string>

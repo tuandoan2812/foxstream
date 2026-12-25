@@ -1044,6 +1044,7 @@
     <string name="second_screen_note">Automatisch schaltet den zweiten eingebauten Bildschirm bei Speicherknappheit auf Schwarz. Immer tut dies ab Spielstart. Gilt ab dem nächsten Start.</string>
     <string name="game_auto">Auto</string>
     <string name="game_memory_the_game_s_and">Speicher: der des Spiels und der des Handys</string>
+    <string name="game_frametime_graph">Frametime-Diagramm</string>
     <string name="game_build_tag">Build-Tag</string>
     <string name="game_battery_temperature_and_level">Akkutemperatur und -stand</string>
     <string name="game_cpu_clock_caps">CPU-Takt-Limits</string>

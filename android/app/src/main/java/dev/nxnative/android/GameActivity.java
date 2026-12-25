@@ -521,7 +521,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (stopped || paused) { ui.postDelayed(this::fpsTick, 2000); return; }   // nothing to show: no readings (thermal, battery, the host's counters) while suspended
         boolean on = overlayOn();
         CharSequence t = on ? stats.tick() : null, g = on && Prefs.overlayItem(this, "tag", titleId()) ? tag.getText() : null;
-        boolean host = tagBlock.host(g) & fpsBlock.host(t);   // both every time: a block that is off empties its corner
+        boolean showGraph = on && !Overlay.simple(this, titleId()) && Prefs.overlayItem(this, "graph", titleId());
+        boolean host = tagBlock.host(g) & fpsBlock.host(t, showGraph);   // both every time: a block that is off empties its corner
         fps.setVisibility(!host && t != null ? View.VISIBLE : View.GONE);
         tag.setVisibility(!host && g != null ? View.VISIBLE : View.GONE);
         if (!host && t != null) {
@@ -1418,7 +1419,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             if (testSave != null) Native.note("[nxlaunch] test app: run save " + testSave);
             if (programNote != null) Native.note(programNote);
             if (getIntent().getStringExtra("note") != null) notice(getIntent().getStringExtra("note"));   // why the program before could not run (ProgramSwitch): the host's note
-            Native.note("frame generation: " + (Lsfg.effectiveOn(this, titleId()) ? "on, " + (Lsfg.nativeFg(this, titleId()) ? "Native FG" : "LSFG") : "off") + (Lsfg.own(this, titleId()) ? " (this game's own setting)" : " (Settings' default)") + "; " + Lsfg.note);
+            Native.note("frame generation: " + (Lsfg.effectiveOn(this, titleId()) ? "on, " + (Lsfg.nativeFg(this, titleId()) ? "Native FG" : Lsfg.zeroFg(this, titleId()) ? "ZeroFG" : "LSFG") : "off") + (Lsfg.own(this, titleId()) ? " (this game's own setting)" : " (Settings' default)") + "; " + Lsfg.note);
             if (Prefs.ramSaverLevel(this, id) == 2) Native.note("RAM saver: Strong (DM_VK_RAM_SAVER=2); frame generation " + (Lsfg.on(this, titleId()) ? "on" : "off"));
             Native.note(gpuNote + " (picked in the launcher; a DM_VK_DRIVER line in env.txt wins, the host's [vk] driver line says which ran)");
             Native.note(Recommend.logLine(Prefs.recStates(this, id)));   // each recommended setting with its value and source (yours / recommended / default); env.txt lines come later and win

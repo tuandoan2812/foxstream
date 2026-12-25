@@ -1050,6 +1050,7 @@
     <string name="second_screen_note">La modalità automatica oscura il secondo schermo integrato quando la memoria scarseggia. Sempre lo oscura fin dall’avvio del gioco. Vale dal prossimo avvio.</string>
     <string name="game_auto">Auto</string>
     <string name="game_memory_the_game_s_and">Memoria: quella del gioco e quella del telefono</string>
+    <string name="game_frametime_graph">Grafico frametime</string>
     <string name="game_build_tag">Tag della build</string>
     <string name="game_battery_temperature_and_level">Temperatura e livello della batteria</string>
     <string name="game_cpu_clock_caps">Limiti di clock della CPU</string>

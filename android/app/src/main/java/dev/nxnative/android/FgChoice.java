@@ -18,7 +18,7 @@ import java.util.List;
 final class FgChoice {
     private FgChoice() {}
 
-    static final int OFF = -1, LSFG = 0, NATIVE = 1;   // the engines: nxhost_framegen_engine's true is Native FG
+    static final int OFF = -1, LSFG = 0, NATIVE = 1, ZEROFG = 2;   // the engines: LSFG (Lossless.dll / Hexagon NPU), Native FG (motion-vector), ZeroFG (Vulkan 1.3, no DLL)
     static final String KEY = "lsfg_engine";
 
     /** One write to the settings file: put a boolean or an int */
@@ -28,10 +28,11 @@ final class FgChoice {
         @Override public String toString() { return key + "=" + value; }
     }
 
-    /** The engine (LSFG or NATIVE) of a game (titleId null: the main screen's default): its own, else the default, else an earlier build's fg_mode, else LSFG */
+    /** The engine (LSFG, NATIVE, or ZEROFG) of a game (titleId null: the main screen's default): its own, else the default, else an earlier build's fg_mode, else LSFG */
     static int engine(OwnSetting.Store s, String titleId) {
         int old = s.has(KEY) || !s.has("fg_mode") ? LSFG : s.num("fg_mode", 0) == 1 ? NATIVE : LSFG;
-        return OwnSetting.num(s, KEY, titleId, old) == NATIVE ? NATIVE : LSFG;
+        int v = OwnSetting.num(s, KEY, titleId, old);
+        return v == NATIVE ? NATIVE : v == ZEROFG ? ZEROFG : LSFG;
     }
     static boolean on(OwnSetting.Store s, String titleId) { return OwnSetting.bool(s, "lsfg", titleId, false); }
     /** OFF, or the engine */
@@ -41,17 +42,18 @@ final class FgChoice {
     static List<Op> pick(String titleId, int choice) {
         List<Op> ops = new ArrayList<>();
         ops.add(new Op(OwnSetting.key("lsfg", titleId), choice != OFF));
-        if (choice != OFF) ops.add(new Op(OwnSetting.key(KEY, titleId), choice == NATIVE ? NATIVE : LSFG));
+        if (choice != OFF) ops.add(new Op(OwnSetting.key(KEY, titleId), choice == NATIVE ? NATIVE : choice == ZEROFG ? ZEROFG : LSFG));
         return ops;
     }
 
-    /** The overlay's word for the engine that runs, from the host's status ("<state> <reason>", Native.frameGenStatus) and the pick: Native FG picked on a game the
-     *  host runs LSFG for ("Native FG is not available for this game: ...") reads LSFG */
+    /** The overlay's word for the engine that runs, from the host's status ("<state> <reason>", Native.frameGenStatus) and the pick */
     static String overlayWord(String status, int engine) {
         String st = status == null ? "" : status;
+        if (st.contains("ZeroFG")) return "ZeroFG";
+        if (st.contains("NPU")) return "LSFG NPU";
         if (st.contains("Native FG is not available")) return "LSFG";
         if (st.contains("(Native FG)")) return "Native FG";
-        return engine == NATIVE ? "Native FG" : "LSFG";
+        return engine == NATIVE ? "Native FG" : engine == ZEROFG ? "ZeroFG" : "LSFG";
     }
 
     /** Native FG is running now: the host's status says it generates ("1 generating (Native FG)"), or it is on and not generating ("2 ...": a still picture, a map) with

@@ -54,8 +54,10 @@ public final class FgChoiceJvmTest {
         f.m.put("fg_mode", 2); check(FgChoice.engine(f, g) == L, "fg_mode 2: LSFG");
         f.m.put("fg_mode", 1); f.m.put("lsfg_engine", L); check(FgChoice.engine(f, g) == L, "lsfg_engine before fg_mode");
         f.m.put("lsfg_engine@" + g, N); check(FgChoice.engine(f, g) == N && FgChoice.engine(f, o) == L, "a game's own engine");
-        // a value this build does not know (another build's engine) reads as LSFG
-        Mem u = new Mem(); u.m.put("lsfg", true); u.m.put("lsfg_engine", 2);
+        // ZeroFG engine round-trip; a value this build does not know reads as LSFG
+        Mem z = new Mem(); z.apply(FgChoice.pick(g, FgChoice.ZEROFG));
+        check(FgChoice.choice(z, g) == FgChoice.ZEROFG && FgChoice.overlayWord("1 ZeroFG + ZeroPacer", FgChoice.ZEROFG).equals("ZeroFG"), "ZeroFG choice");
+        Mem u = new Mem(); u.m.put("lsfg", true); u.m.put("lsfg_engine", 99);
         check(FgChoice.choice(u, g) == L, "an unknown engine: LSFG");
 
         // the overlay's word: the host's status, else the pick

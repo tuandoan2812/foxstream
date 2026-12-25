@@ -623,7 +623,7 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             return OperationResult.Invalid;
         }
 
-        private static void MarkNonUniform(CodeGenContext context, SpvInstruction inst)
+        private static void MarkNonUniform(CodeGenContext context, SpvInstruction inst, bool isTexelBuffer = false)
         {
             if (context.HostCapabilities.SupportsShaderNonUniformIndexing)
             {
@@ -633,6 +633,11 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                     context.AddCapability(Capability.ShaderNonUniform);
                     context.AddCapability(Capability.SampledImageArrayNonUniformIndexing);
                     context.AddCapability(Capability.StorageImageArrayNonUniformIndexing);
+                }
+
+                if (isTexelBuffer)
+                {
+                    context.AddCapability(Capability.StorageTexelBufferArrayNonUniformIndexing);
                 }
 
                 context.Decorate(inst, Decoration.NonUniform);
@@ -741,23 +746,24 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             {
                 throw new NotSupportedException("Metal 64-bit image atomics support a max or min with no result on 2D/2D-array/3D images only.");
             }
-            if (bounded && (declaration.IsIndexed ||
+            if (bounded && (
                 (texOp.Type != SamplerType.TextureBuffer && texOp.Type != SamplerType.Texture2D &&
                  texOp.Type != (SamplerType.Texture2D | SamplerType.Array) && texOp.Type != SamplerType.Texture3D) ||
                 (texOp.Format != TextureFormat.R32Uint && texOp.Format != TextureFormat.R32Sint && !wide)))
             {
-                throw new NotSupportedException("Metal image atomics support non-indexed 32-bit buffer/2D/2D-array/3D images only.");
+                throw new NotSupportedException("Metal image atomics support 32-bit buffer/2D/2D-array/3D images only.");
             }
 
             SpvInstruction resultType = context.GetType(componentType);
             SpvInstruction imagePointerType = context.TypePointer(StorageClass.Image, resultType);
+            bool isTexelBuffer = (texOp.Type & SamplerType.Mask) == SamplerType.TextureBuffer;
 
             if (declaration.IsIndexed)
             {
                 SpvInstruction textureIndex = Src(AggregateType.S32);
 
-                image = context.AccessChain(imagePointerType, image, textureIndex);
-                MarkNonUniform(context, image);
+                image = context.AccessChain(declaration.ImagePointerType, image, textureIndex);
+                MarkNonUniform(context, image, isTexelBuffer);
             }
 
             int coordsCount = texOp.Type.Dimensions;
@@ -800,6 +806,10 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                 SpvInstruction compareType = pCount == 1 ? boolType : context.TypeVector(boolType, pCount);
                 SpvInstruction coords = context.Bitcast(coordType, pCoords);
                 SpvInstruction loaded = context.Load(declaration.ImageType, image);
+                if (declaration.IsIndexed)
+                {
+                    MarkNonUniform(context, loaded, isTexelBuffer);
+                }
                 SpvInstruction extent = context.ImageQuerySize(coordType, loaded);
                 SpvInstruction inside = context.ULessThan(compareType, coords, extent);
                 if (pCount != 1)
@@ -887,19 +897,20 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             ImageDeclaration declaration = context.Images[texOp.GetTextureSetAndBinding()];
             SpvInstruction image = declaration.Image;
             bool isIndexed = declaration.IsIndexed;
+            bool isTexelBuffer = (texOp.Type & SamplerType.Mask) == SamplerType.TextureBuffer;
 
             if (isIndexed)
             {
                 SpvInstruction textureIndex = Src(AggregateType.S32);
 
                 image = context.AccessChain(declaration.ImagePointerType, image, textureIndex);
-                MarkNonUniform(context, image);
+                MarkNonUniform(context, image, isTexelBuffer);
             }
 
             image = context.Load(declaration.ImageType, image);
             if (isIndexed)
             {
-                MarkNonUniform(context, image);
+                MarkNonUniform(context, image, isTexelBuffer);
             }
 
             int coordsCount = texOp.Type.Dimensions;
@@ -950,19 +961,20 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             ImageDeclaration declaration = context.Images[texOp.GetTextureSetAndBinding()];
             SpvInstruction image = declaration.Image;
             bool isIndexed = declaration.IsIndexed;
+            bool isTexelBuffer = (texOp.Type & SamplerType.Mask) == SamplerType.TextureBuffer;
 
             if (isIndexed)
             {
                 SpvInstruction textureIndex = Src(AggregateType.S32);
 
                 image = context.AccessChain(declaration.ImagePointerType, image, textureIndex);
-                MarkNonUniform(context, image);
+                MarkNonUniform(context, image, isTexelBuffer);
             }
 
             image = context.Load(declaration.ImageType, image);
             if (isIndexed)
             {
-                MarkNonUniform(context, image);
+                MarkNonUniform(context, image, isTexelBuffer);
             }
 
             int coordsCount = texOp.Type.Dimensions;

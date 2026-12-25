@@ -1050,6 +1050,7 @@
     <string name="second_screen_note">O modo automático escurece a outra tela integrada quando falta memória. Sempre faz isso desde o início do jogo. A mudança vale na próxima execução.</string>
     <string name="game_auto">Automático</string>
     <string name="game_memory_the_game_s_and">Memória: do jogo e do celular</string>
+    <string name="game_frametime_graph">Gráfico de frametime</string>
     <string name="game_build_tag">Tag da build</string>
     <string name="game_battery_temperature_and_level">Temperatura e nível da bateria</string>
     <string name="game_cpu_clock_caps">Limites de clock da CPU</string>

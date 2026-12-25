@@ -13,6 +13,11 @@
 #include "../nvn/dmsh_chain_vk.h"
 #include "game_profile.h"
 #include "vka_spvpatch.h"
+#include "vka_er_spv.h"
+#include "vka_er_stride.h"
+#include "vka_er_840.h"
+#include "vka_er_foliage.h"
+#include "vka_er_haze.h"
 #include "vka_layerreq.h"
 #include "plat/plat.h"
 #include <stdio.h>
@@ -547,6 +552,24 @@ int vka_depth_copy_module(const vka_shlib *lib, const dmsh_vk_entry *e) {
            b[1].binding == 257 && b[1].kind == DMSH_VK_KIND_TEX && b[1].desc == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 }
 
+static void er_fs_patch(const dmsh_vk_entry *e, uint32_t **w, size_t *nb) {
+    if (!e || e->stage != DMSH_VK_STAGE_FS || strcmp(DM_GAME_ID, "0400F5802371E000")) return;
+    int haze = e->key == ER_HAZE_KEY;
+    if (!haze && !er_foliage_key(e->key)) return;
+    int turnip_adreno = V.driver_id == VK_DRIVER_ID_MESA_TURNIP &&
+        (strstr(V.props.deviceName, "Adreno (TM) 740") || strstr(V.props.deviceName, "Adreno (TM) 830") || strstr(V.props.deviceName, "Adreno (TM) 840"));
+    if (!(haze ? VKA_ENV("DM_ER_HAZE", turnip_adreno) : VKA_ENV("DM_ER_FOLIAGE", turnip_adreno))) return;
+    size_t n = 0;
+    uint32_t *out = haze ? er_haze_spv(*w, *nb / 4, &n) : er_foliage_spv(*w, *nb / 4, &n);
+    if (!out) {
+        VLOG("ER: unrecognized %s module %016llx, kept original", haze ? "fog" : "foliage", (unsigned long long)e->key);
+        return;
+    }
+    free(*w);
+    *w = out;
+    *nb = n * 4;
+    VLOG("ER: applied %s patch to %016llx", haze ? "fog haze" : "foliage mask", (unsigned long long)e->key);
+}
 static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, size_t *nb, char *err, size_t errn) {
     if (vka_depth_copy_module(L, e)) {
         static const uint32_t code[] =
@@ -612,7 +635,23 @@ static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dms
             free(w); w = fixed; *nb = on * 4;
         }
     }
-    if (w && e && e->stage == DMSH_VK_STAGE_FS) kill_demote(e->key, &w, nb);   // early discards ahead of implicit derivatives made demotions, in every module of a pixel shader
+    if (w && e && e->stage == DMSH_VK_STAGE_FS) {
+        er_fs_patch(e, &w, nb);
+        kill_demote(e->key, &w, nb);   // early discards ahead of implicit derivatives made demotions, in every module of a pixel shader
+    }
+    if (w && e && e->stage == DMSH_VK_STAGE_TES && e->key == UINT64_C(0x1f71b2416f8ef09a) &&
+        !strcmp(DM_GAME_ID, "0400F5802371E000") && VKA_ENV("DM_ER_OCEAN", 1)) {
+        if (*nb == 6368 * sizeof *w && er840_tag(w, 6368) == UINT64_C(0x5afea07756f238eb) &&
+            w[6316] == 0x0003003e && w[6317] == 2631 && w[6318] == 2618) {
+            w[6318] = 1072;
+            VLOG("ER ocean: neutralized forward surface clip plane");
+        }
+    }
+    if (w && e && !strcmp(DM_GAME_ID, "0400F5802371E000") && VKA_ENV("DM_ER_SHADER_MATH", 1) &&
+        (e->stage == DMSH_VK_STAGE_VS || e->stage == DMSH_VK_STAGE_FS)) {
+        er_spv_stride(w, *nb / 4);
+        er_spv_components(w, *nb / 4);
+    }
     if (w && e && vka_tbuf_mask(e, vka_shlib_binds(L, e))) {   // texel buffers read past the elements their views start early by, in every module of the shader (vka_tbuf.c vka_tbuf_view)
         size_t on = 0; char e2[160] = ""; uint32_t *o = NULL;
         if (vka_spv_tbuf_skip(w, *nb / 4, VKA_TB_SKIP_BINDING(e->stage), &o, &on, e2, sizeof e2) < 0) {

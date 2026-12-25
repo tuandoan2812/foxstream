@@ -7,6 +7,8 @@ import android.content.IntentFilter;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.os.BatteryManager;
 import android.os.PowerManager;
 import android.os.SystemClock;
@@ -62,6 +64,7 @@ final class Overlay {
             {"battery", Tx.s(R.string.game_battery_temperature_and_level)},
             {"tag", Tx.s(R.string.game_build_tag)},
             {"memory", Tx.s(R.string.game_memory_the_game_s_and)},
+            {"graph", Tx.s(R.string.game_frametime_graph)},
     };
 
     /** The three choices of the "Building shaders" label (Prefs.layerLabel, LayerStatus.LABEL_*), in that order */
@@ -232,8 +235,9 @@ final class Overlay {
         ticks++;
         if (simple(ctx, game)) return brief();
         boolean fps = Prefs.overlayItem(ctx, "fps", game), dot = Prefs.overlayItem(ctx, "throttle", game), gpu = Prefs.overlayItem(ctx, "gpu", game),
-                cpu = Prefs.overlayItem(ctx, "cpu", game), bat = Prefs.overlayItem(ctx, "battery", game), mem = Prefs.overlayItem(ctx, "memory", game);
-        if (!fps && !dot && !gpu && !cpu && !bat && !mem) return null;
+                cpu = Prefs.overlayItem(ctx, "cpu", game), bat = Prefs.overlayItem(ctx, "battery", game), mem = Prefs.overlayItem(ctx, "memory", game),
+                graph = Prefs.overlayItem(ctx, "graph", game);
+        if (!fps && !dot && !gpu && !cpu && !bat && !mem && !graph) return null;
         if (mem) askMemory();
         if (dot || cpu) readCpu();
         if (dot) { readThermal(); level = level(); note(); }
@@ -271,6 +275,7 @@ final class Overlay {
                 s.setSpan(new ForegroundColorSpan(DOT[2]), s.length() - 3, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
         }
+        if (s.length() == 0 && graph) s.append("Frametime");
         return s;   // every line at the overlay's one size (GameActivity.OVERLAY_SP): at 8 sp a smaller second size would no longer read
     }
 
@@ -320,38 +325,67 @@ final class Overlay {
         }
 
         /** Hands text (null: nothing in this corner) to the present. True = the present draws the overlay, so the on-screen views hide */
-        boolean host(CharSequence text) {
+        boolean host(CharSequence text) { return host(text, false); }
+
+        /** Hands text to the present; withGraph reserves a live Vulkan frametime sparkline strip below slot 1 (peanuts_graph.c). */
+        boolean host(CharSequence text, boolean withGraph) {
             int st = Native.overlayState();
             if (st < 0) { sent = false; return false; }
-            String k = text == null ? null : key(text);
+            boolean g = slot == 1 && withGraph && text != null;
+            String k = text == null ? null : (g ? "G\u0001" : "N\u0001") + key(text);
             if (!sent || !Objects.equals(k, key)) {
                 key = k;
-                sent = text == null ? Native.overlaySet(slot, null, 0, 0, 0) : draw(text);
+                if (text == null) {
+                    if (slot == 1) Native.graphRect(0, 0, 0, 0);
+                    sent = Native.overlaySet(slot, null, 0, 0, 0);
+                } else {
+                    sent = draw(text, g);
+                }
                 st = Native.overlayState();
             }
             return sent && st == 1;
         }
 
-        private boolean draw(CharSequence text) {
+        private boolean draw(CharSequence text, boolean withGraph) {
             view.setText(text);
             int any = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
             view.measure(any, any);
             int w = view.getMeasuredWidth(), h = view.getMeasuredHeight();
-            if (w <= 0 || h <= 0) return Native.overlaySet(slot, null, 0, 0, 0);
+            if (w <= 0 || h <= 0) {
+                if (slot == 1) Native.graphRect(0, 0, 0, 0);
+                return Native.overlaySet(slot, null, 0, 0, 0);
+            }
             view.layout(0, 0, w, h);
-            int bw = w + inL + inR, bh = h + inT;   // the margin is empty pixels at the block's top and its side(s)
+            float dp = view.getResources().getDisplayMetrics().density;
+            int pad = Math.max(3, Math.round(3 * dp));
+            int gap = Math.max(2, Math.round(2 * dp));
+            int graphH = Math.max(16, Math.round(22 * dp));
+            int stripH = withGraph ? graphH + pad * 2 : 0;
+            int boxW = withGraph ? Math.max(w, Math.round(112 * dp)) : w;
+            int boxH = withGraph ? h + gap + stripH : h;
+            int bw = boxW + inL + inR, bh = boxH + inT;   // the margin is empty pixels at the block's top and its side(s)
             if (bm == null || bm.getWidth() < bw || bm.getHeight() < bh) {   // a little larger than asked, so a block a few pixels wider does not need a new one
                 bm = Bitmap.createBitmap(Math.max(bw + 32, bm != null ? bm.getWidth() : 0), Math.max(bh + 16, bm != null ? bm.getHeight() : 0), Bitmap.Config.ARGB_8888);
                 canvas = new Canvas(bm);
                 px = ByteBuffer.allocateDirect(bm.getByteCount());
             }
             bm.eraseColor(Color.TRANSPARENT);
+            int alpha = Math.round(view.getAlpha() * 255);
             canvas.save();
-            canvas.translate(inL, inT);
-            int save = canvas.saveLayerAlpha(0, 0, w, h, Math.round(view.getAlpha() * 255));   // the view's own alpha, which its parent applies on screen
+            canvas.translate(inL + (boxW - w), inT);
+            int save = canvas.saveLayerAlpha(0, 0, w, h, alpha);   // the view's own alpha, which its parent applies on screen
             view.draw(canvas);
             canvas.restoreToCount(save);
             canvas.restore();
+            if (withGraph) {
+                int stripTop = inT + h + gap;
+                Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+                bg.setColor(Color.argb((0x80 * alpha + 127) / 255, 0, 0, 0));
+                canvas.drawRoundRect(new RectF(inL, stripTop, inL + boxW, stripTop + stripH), 3 * dp, 3 * dp, bg);
+                Native.graphRect(inL + pad, stripTop + pad, boxW - pad * 2, graphH);
+            } else if (slot == 1) {
+                Native.graphRect(0, 0, 0, 0);
+            }
             px.rewind();
             bm.copyPixelsToBuffer(px);   // premultiplied RGBA bytes, as the present blends them
             return Native.overlaySet(slot, px, bw, bh, bm.getRowBytes());

@@ -13,7 +13,7 @@
 // (vk_android_delta.py abi_digest), so an older library of the same ABI plays while its delta update runs (android/SHADERS.md#delta-updates)
 // DMSH_VK_ABI_REV: raise it with any change of what the replay expects of a library or its modules that neither header shows (a convention in vk_android_spv.py or
 // vka_*.c), so such a change moves DMSH_VK_ABI and an older library is no longer played
-#define DMSH_VK_ABI_REV 1
+#define DMSH_VK_ABI_REV 2
 #define DMSH_VK_LIB_FILE "dmsh_vk.lib"
 #define DMSH_VK_LIB_MAGIC 0x4B56534D     // "MSVK"
 #define DMSH_VK_LIB_VERSION 1
@@ -56,6 +56,10 @@
 #define DMSH_VK_POOL_TEX_COUNT 0x100000
 #define DMSH_VK_POOL_SAMP_BINDING 1
 #define DMSH_VK_POOL_SAMP_COUNT 0x1000
+#define DMSH_VK_POOL_IMG_BINDING 2
+#define DMSH_VK_POOL_IMG_COUNT 0x10000
+#define DMSH_VK_POOL_TBUF_BINDING 3
+#define DMSH_VK_POOL_TBUF_COUNT 0x10000
 
 // Binding kinds as numbers: the same kinds as dmsh_abi.h's DMSH_KIND_* strings (the comment names each); what fills them is the same as on Metal
 #define DMSH_VK_KIND_CBUF 1              // cbuf: uniform slot reg (c[3 + reg]), UNIFORM_BUFFER at the bound address and size
@@ -83,6 +87,8 @@
                                          // (linear index (z * groups y + y) * groups x + x) uses slice w mod (the bound range / bytes); slices not cleared (shared memory starts undefined)
 #define DMSH_VK_KIND_IMG_UBO 23          // img_ubo: image handle in uniform slot reg at byte off (low 20 bits the texture ID, as tex_ubo's), STORAGE_IMAGE or STORAGE_TEXEL_BUFFER; flag ATOMIC
 #define DMSH_VK_KIND_TBUF_UBO 24         // tbuf_ubo: buffer texture handle in uniform slot reg at byte off (low 20 bits texture ID), UNIFORM_TEXEL_BUFFER (vk_android_spv.py row_fetch_buffers)
+#define DMSH_VK_KIND_IMG_POOL 25         // img_pool: set 1 binding 2 (storage image pool by NVN texture ID)
+#define DMSH_VK_KIND_TBUF_POOL 26        // tbuf_pool: set 1 binding 3 (storage texel buffer pool by NVN texture ID)
 #define DMSH_VK_KIND_UNKNOWN 255         // ?: not placed; the replay refuses the shader
 
 // Binding record flags

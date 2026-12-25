@@ -63,8 +63,10 @@ namespace Ryujinx.Graphics.Shader.Instructions
             x(0x370, InstName.Txq, ATxq, InstProps.Tex);
             x(0xf6f, InstName.Txq, ATxq, InstProps.Tex);
             x(0xb97, InstName.Suld, ASurface, N);
+            x(0xf97, InstName.Suld, ASurface, N);
             x(0xb99, InstName.Suld, ASurface, N);
             x(0xb9b, InstName.Sust, ASurface, N, writesRd: false);
+            x(0xf9b, InstName.Sust, ASurface, N, writesRd: false);
             x(0xb9d, InstName.Sust, ASurface, N, writesRd: false);
             x(0x593, InstName.Suatom, ASuatom, N);
             x(0x595, InstName.Suatom, ASuatomCas, N);
@@ -730,36 +732,40 @@ namespace Ryujinx.Graphics.Shader.Instructions
         }
 
         // SULD Rd, [Ra] (0xb97 formatted with a channel mask at 72..76, 0xb99 binary with a size at 73..76) and SUST [Ra], Rb (0xb9b, 0xb9d): the handle as
-        // a texture's (40..59), the dimension at 61..64 (1D, 1D buffer, 1D array, 2D, 2D array, 3D: Maxwell's SuDim). 0x998..0x99e: the same with the handle in Rc
+        // a texture's (40..59), the dimension at 61..64 (1D, 1D buffer, 1D array, 2D, 2D array, 3D: Maxwell's SuDim). 0x998..0x99e use Rc.
+        // 0xf97 / 0xf9b are the formatted load / store with a uniform handle at 40..46 (e.g. Stellar Blade / The Witcher 3).
         public static void ASurface(EmitterContext context)
         {
             AmpereOp x = new(context.CurrOp);
-            (int handle, int cbufSlot, bool bindless) = ASurfaceHandle(context, x);
-            bool formatted = x.Opcode is 0xb97 or 0xb9b or 0x998 or 0x99c;
             SuDim dim = (SuDim)x.Bits(61, 64);
+            bool uniformHandle = x.Opcode is 0xf97 or 0xf9b;
+            (int handle, int cbufSlot, bool bindless) = uniformHandle ? (0, TextureOperation.DefaultCbufSlot, true) : ASurfaceHandle(context, x);
+            int handleRegister = uniformHandle ? x.Bits(40, 46) : x.Rc;
+            RegisterType handleType = uniformHandle ? RegisterType.Uniform : RegisterType.Gpr;
+            bool formatted = uniformHandle || x.Opcode is 0xb97 or 0xb9b or 0x998 or 0x99c;
             SuSize size = formatted ? 0 : (SuSize)x.Bits(73, 76);
             SuRgba mask = formatted ? (SuRgba)x.Bits(72, 76) : 0;
 
-            if (x.Opcode is 0xb97 or 0xb99 or 0x998 or 0x99a)
+            if (x.Opcode is 0xb97 or 0xb99 or 0x998 or 0x99a or 0xf97)
             {
-                EmitSuld(context, CacheOpLd.Ca, dim, size, handle, mask, x.Ra, x.Rd, x.Rc, formatted, false, bindless, cbufSlot);
+                EmitSuld(context, CacheOpLd.Ca, dim, size, handle, mask, x.Ra, x.Rd, handleRegister, formatted, false, bindless, cbufSlot, handleType);
             }
             else
             {
-                EmitSust(context, CacheOpSt.Wb, dim, size, handle, mask, x.Ra, x.Rb, x.Rc, formatted, false, bindless, cbufSlot);
+                EmitSust(context, CacheOpSt.Wb, dim, size, handle, mask, x.Ra, x.Rb, handleRegister, formatted, false, bindless, cbufSlot, handleType: handleType);
             }
         }
 
-        // SURED carries memory order at 77..80 and eviction priority at 84..86.
-        // Accept those variants like SUATOM. Reject byte addressing, predicate
-        // destinations, reserved bits and unsupported sizes before lowering.
+        // SURED carries SM80+ memory scope/order at 77..80 and eviction priority at 84..86.
+        // Signed and unsigned 32-bit reductions go through EmitSured; supported U64 min/max take the wide path.
         public static void ASured(EmitterContext context)
         {
             AmpereOp x = new(context.CurrOp);
-            int size = x.Bits(73, 76);   // 0 U32, 2 U64 (SuatomSize)
+            SuatomSize size = (SuatomSize)x.Bits(73, 76);
 
             if (x.Bits(59, 61) != 0 || (x.Opcode != 0x3a0 && x.Bits(64, 72) != 0) || x.Bit(72) || x.Bit(76) ||
-                x.Bits(81, 84) != 0 || x.Bits(90, 96) != 0 || (size != 0 && size != (int)SuatomSize.U64))
+                x.Bits(81, 84) != 0 || x.Bits(90, 96) != 0 ||
+                size is not (SuatomSize.U32 or SuatomSize.S32 or SuatomSize.U64))
             {
                 throw AFail(context, $"SURED form {x.Bits(64, 96):x8}");
             }
@@ -768,13 +774,13 @@ namespace Ryujinx.Graphics.Shader.Instructions
 
             // U64 (PRAGMATA's visibility buffer, SURED.D.2D.MAX.U64: depth << 32 | primitive id, 336 compute shaders): a 64-bit max / min with no result, which EmitSuatom writes as Metal's
             // 64-bit texture atomics (it refuses every other 64-bit form). The value is the pair Rb (low word), Rb + 1. After uncraftablexd's PRAGMATA bring-up (PR #1801)
-            if (size == (int)SuatomSize.U64)
+            if (size == SuatomSize.U64)
             {
                 EmitSuatom(context, (SuDim)x.Bits(61, 64), 0, (SuatomOp)x.Bits(87, 90), SuatomSize.U64, handle, x.Ra, x.Rb, x.Rc, RegisterConsts.RegisterZeroIndex, false, isBindless: bindless, compareAndSwap: false, cbufSlot: cbufSlot);
                 return;
             }
 
-            EmitSured(context, (SuDim)x.Bits(61, 64), 0, (RedOp)x.Bits(87, 90), SuatomSize.U32, handle, x.Ra, x.Rb, x.Rc, false, isBindless: bindless, cbufSlot: cbufSlot);
+            EmitSured(context, (SuDim)x.Bits(61, 64), 0, (RedOp)x.Bits(87, 90), size, handle, x.Ra, x.Rb, x.Rc, false, isBindless: bindless, cbufSlot: cbufSlot);
         }
 
         // SUATOM Rd, [Ra], Rb (0x593): an atomic on an image through a handle, laid out as SUST's (handle 40..59, dimension 61..64) and as ATOMG's (operation

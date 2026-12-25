@@ -1038,6 +1038,7 @@
     <string name="second_screen_note">자동은 메모리가 부족할 때, 항상은 게임을 시작할 때부터 다른 내장 화면을 검게 표시합니다. 다음 실행부터 적용됩니다.</string>
     <string name="game_auto">자동</string>
     <string name="game_memory_the_game_s_and">메모리: 게임 및 휴대폰</string>
+    <string name="game_frametime_graph">프레임타임 그래프</string>
     <string name="game_build_tag">빌드 태그</string>
     <string name="game_battery_temperature_and_level">배터리 온도와 잔량</string>
     <string name="game_cpu_clock_caps">CPU 클럭 제한</string>

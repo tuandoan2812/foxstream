@@ -1050,6 +1050,7 @@
     <string name="second_screen_note">El modo automático pone en negro la otra pantalla integrada cuando falta memoria. Siempre lo hace desde el inicio del juego. Se aplica al volver a iniciar el juego.</string>
     <string name="game_auto">Auto</string>
     <string name="game_memory_the_game_s_and">Memoria: la del juego y la del móvil</string>
+    <string name="game_frametime_graph">Gráfico de tiempo de fotograma</string>
     <string name="game_build_tag">Etiqueta de versión</string>
     <string name="game_battery_temperature_and_level">Temperatura y nivel de la batería</string>
     <string name="game_cpu_clock_caps">Límites de reloj de la CPU</string>

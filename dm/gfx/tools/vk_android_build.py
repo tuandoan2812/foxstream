@@ -421,7 +421,11 @@ KIND = {abi.KIND_CBUF: 'CBUF', abi.KIND_C1: 'C1', abi.KIND_DRVCB: 'DRVCB', abi.K
         abi.KIND_GMEM_MAP: 'GMEM_MAP', abi.KIND_GMEM_LOG: 'GMEM_LOG', abi.KIND_SHARED_SPILL: 'SHARED_SPILL', abi.KIND_IMG_UBO: 'IMG_UBO', abi.KIND_UNKNOWN: 'UNKNOWN'}
 # A buffer texture whose handle is in the uniform buffer, read as a uniform texel buffer (vk_android_spv.py row_fetch_buffers): a kind of the Android library only
 KIND_TBUF_UBO = getattr(abi, 'KIND_TBUF_UBO', 'tbuf_ubo')
+KIND_IMG_POOL = getattr(abi, 'KIND_IMG_POOL', 'img_pool')
+KIND_TBUF_POOL = getattr(abi, 'KIND_TBUF_POOL', 'tbuf_pool')
 KIND[KIND_TBUF_UBO] = 'TBUF_UBO'
+KIND[KIND_IMG_POOL] = 'IMG_POOL'
+KIND[KIND_TBUF_POOL] = 'TBUF_POOL'
 KIND_NUM = {k: VK['KIND_' + v] for k, v in KIND.items()}
 SLOT_KINDS = {abi.KIND_CBUF, abi.KIND_SAMP, abi.KIND_SAMP_TEX, abi.KIND_TEX, abi.KIND_IMG, abi.KIND_TBUF, abi.KIND_SBUF, abi.KIND_UBO_PTR, abi.KIND_SBUF_UBO, abi.KIND_TEX_UBO, abi.KIND_SAMP_UBO, abi.KIND_SAMP_ID,
               abi.KIND_IMG_UBO, KIND_TBUF_UBO}
@@ -437,6 +441,11 @@ def query_3d_slots(m):
         if r['dim'] and r['dim']['dim'] == 2: w3 |= words(r['name'])
     return [r['id'] for r in res if r['dim'] and r['dim']['dim'] == 1 and not r['dim']['array'] and words(r['name']) & w3]
 POOL_SUFFIX = '_cb0_40000000'   # a handle traced to no slot indexes the pools by its IDs (Program.cs QueryTextureArrayLengthFromPool; dmsh_build.py pool_arrays)
+
+
+def is_pool_var(nm):
+    """Pool array variables end with POOL_SUFFIX for sampled textures/samplers, or contain POOL_SUFFIX + '_' followed by format for storage images / texel buffers."""
+    return nm.endswith(POOL_SUFFIX) or (POOL_SUFFIX + '_') in nm
 
 
 # PEANUTS(upstream-candidate) begin: handle type 2 (Ryujinx's SeparateSamplerId), as nxnative ca26ef65 decodes it for Metal (dmsh_reflect.py decode_ubo_samp_id): the texture word in the
@@ -548,9 +557,12 @@ def classify(stage, r, res, m):
         else: e.update(kind=abi.KIND_C1 if n == 1 else abi.KIND_DRVCB, reg=n)
     elif desc == spv.VK_STORAGE_BUFFER and re.fullmatch(r'[a-z]+_s(\d+)', nm):
         e.update(kind=abi.KIND_SBUF, index=int(re.fullmatch(r'[a-z]+_s(\d+)', nm).group(1)))
-    elif texlike and nm.endswith(POOL_SUFFIX) and r['count'] >= 33:
-        e.update(kind=abi.KIND_SAMP_POOL if desc == spv.VK_SAMPLER else abi.KIND_TEX_POOL)
-        if desc not in (spv.VK_SAMPLER, spv.VK_SAMPLED_IMAGE): e['kind'] = abi.KIND_UNKNOWN   # a pool of combined or storage images: not in the ABI
+    elif texlike and is_pool_var(nm) and r['count'] >= 33:
+        if desc == spv.VK_SAMPLER: e['kind'] = abi.KIND_SAMP_POOL
+        elif desc == spv.VK_SAMPLED_IMAGE: e['kind'] = abi.KIND_TEX_POOL
+        elif desc == spv.VK_STORAGE_IMAGE: e['kind'] = KIND_IMG_POOL
+        elif desc == spv.VK_STORAGE_TEXEL: e['kind'] = KIND_TBUF_POOL
+        else: e['kind'] = abi.KIND_UNKNOWN   # a pool of combined images: not in the ABI
     elif texlike and NS['decode_ubo_tex'](nm):
         ut, us = NS['decode_ubo_tex'](nm)
         if desc == spv.VK_SAMPLER: e.update(kind=abi.KIND_SAMP_ID, reg=us[1]) if us[0] == 'id' else e.update(kind=abi.KIND_SAMP_UBO, reg=us[0], off=us[1])
@@ -615,17 +627,19 @@ def place(stage, binds, m):
     """Set and binding of each record in the Vulkan ABI, written into the module"""
     base = BIND_RANGE[stage] * VK['STAGE_BINDINGS']; n = 0
     for e in sorted(binds, key=lambda e: e['tbind']):
-        if e['kind'] in (abi.KIND_TEX_POOL, abi.KIND_SAMP_POOL):
+        if e['kind'] in (abi.KIND_TEX_POOL, abi.KIND_SAMP_POOL, KIND_IMG_POOL, KIND_TBUF_POOL):
             e['set'] = VK['SET_POOL']
-            e['binding'] = VK['POOL_TEX_BINDING'] if e['kind'] == abi.KIND_TEX_POOL else VK['POOL_SAMP_BINDING']
-            e['count'] = VK['POOL_TEX_COUNT'] if e['kind'] == abi.KIND_TEX_POOL else VK['POOL_SAMP_COUNT']
+            if e['kind'] == abi.KIND_TEX_POOL: e['binding'], e['count'] = VK['POOL_TEX_BINDING'], VK['POOL_TEX_COUNT']
+            elif e['kind'] == abi.KIND_SAMP_POOL: e['binding'], e['count'] = VK['POOL_SAMP_BINDING'], VK['POOL_SAMP_COUNT']
+            elif e['kind'] == KIND_IMG_POOL: e['binding'], e['count'] = VK['POOL_IMG_BINDING'], VK['POOL_IMG_COUNT']
+            else: e['binding'], e['count'] = VK['POOL_TBUF_BINDING'], VK['POOL_TBUF_COUNT']
         else:
             if n >= VK['STAGE_BINDINGS']: raise ValueError(f'more than {VK["STAGE_BINDINGS"]} bindings in one stage')
             e['set'], e['binding'] = VK['SET_DRAW'], base + n; n += 1
         m.set_binding(e['id'], e['set'], e['binding'])
         if e['kind'] in SLOT_KINDS and e.get('reg') is None: e['flags'] |= VK['BF_NOSLOT']
-        if e['kind'] in (abi.KIND_IMG, abi.KIND_IMG_UBO) and m_atomic(m, e['id']): e['flags'] |= VK['BF_ATOMIC']
-        if e['kind'] in (abi.KIND_IMG, abi.KIND_IMG_UBO) and m_writes(m, e['id']): e['flags'] |= VK['BF_RW']
+        if e['kind'] in (abi.KIND_IMG, abi.KIND_IMG_UBO, KIND_IMG_POOL, KIND_TBUF_POOL) and m_atomic(m, e['id']): e['flags'] |= VK['BF_ATOMIC']
+        if e['kind'] in (abi.KIND_IMG, abi.KIND_IMG_UBO, KIND_IMG_POOL, KIND_TBUF_POOL) and m_writes(m, e['id']): e['flags'] |= VK['BF_RW']
 
 
 def m_atomic(m, vid):   # an image texel pointer on this image: its atomics
@@ -757,6 +771,9 @@ def finish(key, w, job, c1):
     binds, tex_pool = pool_textures(stage, binds, res, m)   # past the stage's binding range: single uniform-buffer textures read through the pools
     try: place(stage, binds, m)
     except ValueError as e: return 'reflection failed', str(e)[:160], None
+    img_pools = {e['id'] for e in binds if e['kind'] == KIND_IMG_POOL}
+    tbuf_pools = {e['id'] for e in binds if e['kind'] == KIND_TBUF_POOL}
+    if img_pools or tbuf_pools: spv.mark_pool_nonuniform(m, img_pools, tbuf_pools)
     gmem_tables = {e['id'] for e in binds if e['kind'] == abi.KIND_GMEM_MAP}
     gmem_info = {}
     if not hmma: spv.cache_raw_loads(m, gmem_tables, gmem_info)   # the raw load helpers' runs read at once from the pool entry kept last (vk_android_spv.py cache_raw_loads)

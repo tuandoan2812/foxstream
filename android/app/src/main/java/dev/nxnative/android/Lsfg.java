@@ -59,16 +59,20 @@ final class Lsfg {
     private static SharedPreferences prefs(Context c) { return Prefs.of(c); }
     // The settings: the main screen's defaults (Settings › Frame generation: "lsfg", "lsfg_mult", ...), then each game's own value of each (Game settings › Frame
     // generation, the in-game panel: "<key>@<title ID>"). A game without its own value takes the default; titleId null reads and writes the defaults
-    static final String[] KEYS = {"lsfg", "lsfg_mult", "lsfg_target", "lsfg_flow", "lsfg_quality", FgChoice.KEY};
+    static final String[] KEYS = {"lsfg", "lsfg_mult", "lsfg_target", "lsfg_flow", "lsfg_npu", "lsfg_bacteria", "zeropacer", "lsfg_quality", FgChoice.KEY};
     private static String key(String k, String titleId) { return OwnSetting.key(k, titleId); }
     private static boolean bool(Context c, String k, String titleId, boolean d) { return OwnSetting.bool(Prefs.store(prefs(c)), k, titleId, d); }
     private static int num(Context c, String k, String titleId, int d) { return OwnSetting.num(Prefs.store(prefs(c)), k, titleId, d); }
     static boolean on(Context c) { return on(c, null); }
     static boolean on(Context c, String titleId) { return bool(c, "lsfg", titleId, false); }
-    /** The engine (FgChoice.LSFG or NATIVE) and the choice (FgChoice.OFF or the engine) of a game; titleId null: the main screen's default */
+    /** The engine (FgChoice.LSFG, NATIVE, or ZEROFG) and the choice (FgChoice.OFF or the engine) of a game; titleId null: the main screen's default */
     static int engine(Context c, String titleId) { return BuildConfig.NX_LSFG ? FgChoice.engine(Prefs.store(prefs(c)), titleId) : FgChoice.NATIVE; }
     static int choice(Context c, String titleId) { int ch = FgChoice.choice(Prefs.store(prefs(c)), titleId); return ch == FgChoice.OFF ? ch : engine(c, titleId); }
     static boolean nativeFg(Context c, String titleId) { return engine(c, titleId) == FgChoice.NATIVE; }
+    static boolean zeroFg(Context c, String titleId) { return BuildConfig.NX_LSFG && engine(c, titleId) == FgChoice.ZEROFG; }
+    static boolean zeroPacer(Context c, String titleId) { return bool(c, "zeropacer", titleId, true); }
+    static boolean npu(Context c, String titleId) { return bool(c, "lsfg_npu", titleId, false); }
+    static boolean bacteria(Context c, String titleId) { return bool(c, "lsfg_bacteria", titleId, false); }
     static boolean hasNativeFg(String titleId) { return titleId == null || (" " + BuildConfig.NX_FG_MV_GAMES + " ").contains(" " + titleId + " "); }
     static boolean missingRequiredDll(Context c, String titleId, int ch) {
         if (!BuildConfig.NX_LSFG) return false;
@@ -103,8 +107,10 @@ final class Lsfg {
         if (!on(c, titleId)) return Tx.s(R.string.game_off);
         if (missingRequiredDll(c, titleId, choice(c, titleId))) return "Chưa có Lossless.dll (Tắt)";
         if (nativeFg(c, titleId)) return Tx.s(R.string.game_fg_native);
+        if (zeroFg(c, titleId)) return "ZeroFG " + multiplier(c, titleId) + "x" + (zeroPacer(c, titleId) ? " + Pacer" : "");
         int t = target(c, titleId);
-        return t > 0 ? Tx.s(R.string.game_lsfg_on_target, t) : Tx.s(R.string.home_on_multiplier, multiplier(c, titleId));
+        String base = t > 0 ? Tx.s(R.string.game_lsfg_on_target, t) : Tx.s(R.string.home_on_multiplier, multiplier(c, titleId));
+        return npu(c, titleId) ? base + " (NPU)" : base;
     }
 
     /** Where the DLL in use came from (for the main screen and the log) */
@@ -165,11 +171,27 @@ final class Lsfg {
     /** The host's switches for a run of the game (its own settings, else the main screen's; env.txt lines come after these and win) */
     static void env(Context c, List<String> env, String titleId) {
         File dll = BuildConfig.NX_LSFG ? find(c) : null;   // no DLL is looked for in a build without LSFG
+        boolean isZero = zeroFg(c, titleId);
+        env.add("DM_ZEROFG=" + (isZero ? 1 : 0));
+        env.add("DM_ZEROPACER=" + (zeroPacer(c, titleId) ? 1 : 0));
+        if (isZero) note = zeroPacer(c, titleId) ? "ZeroFG 1.3.0 + ZeroPacer (Vulkan 1.3, không cần DLL)" : "ZeroFG 1.3.0 (Vulkan 1.3, không cần DLL)";
         if (dll != null) env.add("DM_LSFG_DLL=" + dll.getPath());
+        if (dll != null && !isZero && npu(c, titleId)) {
+            File dir = new File(c.getFilesDir(), "lsfg/hexagon");
+            File skel = new File(dir, "libthorflow_skel.so");
+            try (InputStream in = c.getAssets().open("lsfg/libthorflow_skel.so")) {
+                copy(in, skel);
+                env.add("DM_LSFG_DSP_DIR=" + dir.getAbsolutePath());
+                env.add("DM_LSFG_HEXAGON=1");
+                env.add("DM_LSFG_BACTERIA=" + (bacteria(c, titleId) ? 1 : 0));
+            } catch (IOException e) {
+                android.util.Log.w("LSFG", "Hexagon DSP skel unavailable in assets", e);
+            }
+        }
         env.add("DM_LSFG=" + (effectiveOn(c, titleId) ? 1 : 0));
         env.add("DM_FG_MENU=" + (nativeFg(c, titleId) ? "mv" : "lsfg"));
-        env.add("DM_LSFG_MULT=" + multiplier(c, titleId));   // LSFG's settings also with Native FG (its fallback); the motion-vector engine keeps its own 2x at the fixed rate
-        env.add("DM_LSFG_TARGET=" + target(c, titleId));
+        env.add("DM_LSFG_MULT=" + multiplier(c, titleId));   // LSFG's & ZeroFG's multiplier
+        env.add("DM_LSFG_TARGET=" + (isZero ? 0 : target(c, titleId)));
         env.add("DM_LSFG_FLOW=" + flow(c, titleId));
         env.add("DM_LSFG_QUALITY=" + (quality(c, titleId) ? 1 : 0));
     }
@@ -199,11 +221,15 @@ final class Lsfg {
         box.addView(head);
         // One choice: Off, Native FG or LSFG. The options only where they apply: LSFG's only with LSFG; the frames per game frame only with a fixed rate (with a target the
         // multiplier follows the target); Native FG's help with Native FG; the status (the DLL's place) with Native FG and LSFG (Native FG falls back to LSFG on a game without it, where the build has LSFG)
-        LinearLayout opts = new LinearLayout(c), fixed = new LinearLayout(c);
-        opts.setOrientation(LinearLayout.VERTICAL); fixed.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout opts = new LinearLayout(c), fixed = new LinearLayout(c), zeroOpts = new LinearLayout(c);
+        opts.setOrientation(LinearLayout.VERTICAL); fixed.setOrientation(LinearLayout.VERTICAL); zeroOpts.setOrientation(LinearLayout.VERTICAL);
         TextView help = new TextView(c), st = new TextView(c);
-        Runnable vis = () -> { int ch = choice(c, titleId); opts.setVisibility(ch == FgChoice.LSFG ? View.VISIBLE : View.GONE); fixed.setVisibility(target(c, titleId) == 0 ? View.VISIBLE : View.GONE);
-                               help.setVisibility(ch == FgChoice.NATIVE ? View.VISIBLE : View.GONE); st.setVisibility(ch != FgChoice.OFF ? View.VISIBLE : View.GONE); };
+        Runnable vis = () -> { int ch = choice(c, titleId);
+                               opts.setVisibility(ch == FgChoice.LSFG ? View.VISIBLE : View.GONE);
+                               zeroOpts.setVisibility(ch == FgChoice.ZEROFG ? View.VISIBLE : View.GONE);
+                               fixed.setVisibility(target(c, titleId) == 0 ? View.VISIBLE : View.GONE);
+                               help.setVisibility(ch == FgChoice.NATIVE ? View.VISIBLE : View.GONE);
+                               st.setVisibility(ch != FgChoice.OFF ? View.VISIBLE : View.GONE); };
         if (BuildConfig.NX_LSFG) {
             TextView dllBanner = new TextView(c);
             dllBanner.setTextSize(13);
@@ -242,8 +268,8 @@ final class Lsfg {
             syncDllUi[0].run();
             int initCh = missingRequiredDll(c, titleId, choice(c, titleId)) ? FgChoice.OFF : choice(c, titleId);
             final boolean[] reverting = {false};
-            modeGrp[0] = choice(c, new int[]{FgChoice.OFF, FgChoice.NATIVE, FgChoice.LSFG}, initCh,
-                               new String[]{Tx.s(R.string.game_off), Tx.s(R.string.game_fg_native), Tx.s(R.string.game_fg_lsfg)}, v -> {
+            modeGrp[0] = choice(c, new int[]{FgChoice.OFF, FgChoice.NATIVE, FgChoice.ZEROFG, FgChoice.LSFG}, initCh,
+                               new String[]{Tx.s(R.string.game_off), Tx.s(R.string.game_fg_native), "ZeroFG", Tx.s(R.string.game_fg_lsfg)}, v -> {
                 if (reverting[0]) return;
                 if (v != FgChoice.OFF && missingRequiredDll(c, titleId, v)) {
                     reverting[0] = true;
@@ -293,14 +319,30 @@ final class Lsfg {
         TextView l4 = new TextView(c); l4.setText(Tx.s(R.string.game_lsfg_shaders)); opts.addView(l4);   // the shader set (lsfg_chain.c: performance or quality)
         opts.addView(choice(c, new int[]{0, 1}, quality(c, titleId) ? 1 : 0, new String[]{Tx.s(R.string.game_performance), Tx.s(R.string.game_lsfg_quality)},
                             v -> { prefs(c).edit().putBoolean(key("lsfg_quality", titleId), v == 1).commit(); apply.run(); }));
-        if (BuildConfig.NX_LSFG) box.addView(opts);
+        TextView l5 = new TextView(c); l5.setText("Hexagon NPU (Snapdragon DSP 2x — giảm tải GPU)"); l5.setPadding(0, 8, 0, 0); opts.addView(l5);
+        opts.addView(choice(c, new int[]{0, 1}, npu(c, titleId) ? 1 : 0, new String[]{Tx.s(R.string.game_off), "Hexagon NPU"},
+                            v -> { prefs(c).edit().putBoolean(key("lsfg_npu", titleId), v == 1).commit(); apply.run(); }));
+        TextView l6 = new TextView(c); l6.setText("BacterIA HUD Protection (giữ HUD nét khi chạy Hexagon NPU)"); l6.setPadding(0, 6, 0, 0); opts.addView(l6);
+        opts.addView(choice(c, new int[]{0, 1}, bacteria(c, titleId) ? 1 : 0, new String[]{Tx.s(R.string.game_off), "BacterIA"},
+                            v -> { prefs(c).edit().putBoolean(key("lsfg_bacteria", titleId), v == 1).commit(); apply.run(); }));
+        TextView z0 = new TextView(c); z0.setText("ZeroFG 1.3.0 (Vulkan 1.3 mã nguồn mở — chạy ngay không cần Lossless.dll)"); z0.setPadding(0, 12, 0, 0); zeroOpts.addView(z0);
+        TextView z1 = new TextView(c); z1.setText(Tx.s(R.string.game_frames_per_game_frame)); zeroOpts.addView(z1);
+        zeroOpts.addView(choice(c, mv, multiplier(c, titleId), ml, v -> { prefs(c).edit().putInt(key("lsfg_mult", titleId), v).commit(); apply.run(); }));
+        TextView z2 = new TextView(c); z2.setText("ZeroPacer (căn thời gian hiển thị theo VSync giảm giật)"); z2.setPadding(0, 6, 0, 0); zeroOpts.addView(z2);
+        zeroOpts.addView(choice(c, new int[]{0, 1}, zeroPacer(c, titleId) ? 1 : 0, new String[]{Tx.s(R.string.game_off), "ZeroPacer"},
+                                v -> { prefs(c).edit().putBoolean(key("zeropacer", titleId), v == 1).commit(); apply.run(); }));
+        if (BuildConfig.NX_LSFG) { box.addView(opts); box.addView(zeroOpts); }
         vis.run();
         return st;
     }
 
     /** The running game's settings to the host (its own, else the main screen's) */
-    static void push(Context c, String titleId) {   // also the choice, and LSFG's settings with Native FG too (the host decides on the game's profile whether it runs the engine or LSFG)
-        Native.frameGenQuality(quality(c, titleId)); Native.frameGenEngine(nativeFg(c, titleId)); Native.frameGenSet(effectiveOn(c, titleId), multiplier(c, titleId), target(c, titleId), flow(c, titleId));
+    static void push(Context c, String titleId) {
+        boolean isZero = zeroFg(c, titleId);
+        Native.frameGenQuality(quality(c, titleId));
+        Native.frameGenZero(isZero);
+        Native.frameGenEngine(nativeFg(c, titleId));
+        Native.frameGenSet(effectiveOn(c, titleId), multiplier(c, titleId), isZero ? 0 : target(c, titleId), flow(c, titleId));
     }
     /** The overlay's word for the engine that runs (FgChoice.overlayWord: the host's status, else the pick) */
     static String overlayWord(Context c, String titleId) { return FgChoice.overlayWord(Native.frameGenStatus(), engine(c, titleId)); }

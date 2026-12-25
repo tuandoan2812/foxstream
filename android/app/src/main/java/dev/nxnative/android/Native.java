@@ -140,6 +140,12 @@ final class Native {
 
     /** 1 = the present has drawn the overlay (the launcher's views hide), 0 = not yet, -1 = the present does not draw it (DM_VK_OVERLAY=0, a failure, or not in this host) */
     static native int overlayState();
+    /** Recent presented game-frame intervals in ms (oldest first, up to 512; peanuts_frametime.c). Returns count written. */
+    static native int frameTimes(float[] out);
+    /** Where the live per-frame frametime graph bars sit inside the slot-1 overlay bitmap (w or h 0 disables). */
+    static native void graphRect(int x, int y, int w, int h);
+    /** Corner of slot-1 overlay block: 0 TL, 1 TR (default), 2 BL, 3 BR, 4 Top-Center, 6 Bottom-Center. */
+    static native void overlayCorner(int corner);
 
     /** Frame generation's settings for the next frames (nxhost_framegen_set): on, images per game frame 2..4, target rate (0 = fixed), flow scale % (0 = auto). */
     static native void frameGenSet(boolean on, int multiplier, int targetRate, int flowPct);
@@ -148,6 +154,8 @@ final class Native {
 
     /** The frame generation engine while the game runs (nxhost_framegen_engine): true Native FG (the host's motion-vector engine), false LSFG; an env DM_FG_ENGINE wins */
     static native void frameGenEngine(boolean nativeFg);
+    /** ZeroFG frame generation engine while the game runs (nxhost_framegen_zero): true ZeroFG (Vulkan 1.3, no DLL), false LSFG */
+    static native void frameGenZero(boolean zeroFg);
 
     /** "<state> <reason>": state 0 off, 1 generating, 2 on and not generating, -1 unavailable, -2 not in this host. */
     static native String frameGenStatus();
@@ -206,6 +214,10 @@ final class Native {
     /** A cheat on or off while the game runs, by its key (Cheats.Entry.key: the name, "Name #2" for a duplicate's second entry), for a game started with its Cheats switch on
      *  (hle_cheats.c nxhost_cheat_set, which also rewrites the folder's &lt;build&gt;.enabled): 1 now in that state, 0 no plain cheat, -1 no such key, -2 not in this host */
     static native int cheatSet(String key, boolean on);
+    /** Status of loaded cheats ("<key>\t<state>\t<flags>\t<reason>\n", peanuts_cheats.inc). */
+    static native String cheatStatus();
+    /** Reloads cheats from disk while keeping active toggle states by key (peanuts_cheats.inc). */
+    static native int cheatsReload();
     /** Game resolution while the game runs, for a game with graphics_scale rows (Profile.resolutionLive): the graphics scale (0-2, -1 following the operation mode) and the operation mode
      *  (0 handheld, 1 console, -1 the profile's own); the host posts the console's change notifications and the game queries them again (hle_oe.c nxhost_graphics_mode_set). False when this host has no such call */
     static native boolean graphicsModeSet(int scale, int opmode);

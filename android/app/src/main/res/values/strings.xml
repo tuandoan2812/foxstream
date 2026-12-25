@@ -1105,6 +1105,7 @@
     <string name="second_screen_note">Auto blacks out the other built-in screen under memory pressure. Always blacks it out from game launch. Applies next launch.</string>
     <string name="game_auto">Auto</string>
     <string name="game_memory_the_game_s_and">Memory: the game\'s and the phone\'s</string>
+    <string name="game_frametime_graph">Frame-time graph</string>
     <string name="game_build_tag">Build tag</string>
     <string name="game_battery_temperature_and_level">Battery temperature and level</string>
     <string name="game_cpu_clock_caps">CPU clock caps</string>

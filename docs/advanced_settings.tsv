@@ -1038,3 +1038,12 @@ DM_XV_FILE	developer	Diagnostics			text			both
 DM_YAZ0_NATIVE	internal	Game			text			both						packer verification	
 DM_YIELD_BACKOFF	developer	Game			text			both							
 DM_ZBIC_LIB	developer	Diagnostics			text			both							
+DM_ER_FOLIAGE	developer	Graphics			text			both							
+DM_ER_HAZE	developer	Graphics			text			both							
+DM_ER_OCEAN	developer	Graphics			text			both							
+DM_ER_SHADER_MATH	developer	Graphics			text			both							
+DM_LSFG_BACTERIA	developer	Graphics			text			both							
+DM_LSFG_DSP_DIR	internal	Graphics			text			both						set by launcher for Hexagon NPU	
+DM_LSFG_HEXAGON	developer	Graphics			text			both							
+DM_ZEROFG	developer	Graphics			text			both							
+DM_ZEROPACER	developer	Graphics			text			both							

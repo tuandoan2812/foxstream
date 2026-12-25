@@ -1038,6 +1038,7 @@
     <string name="second_screen_note">自动模式会在内存紧张时让另一块内置屏幕显示黑屏。始终模式会从游戏启动时就显示黑屏。下次启动游戏时生效。</string>
     <string name="game_auto">自动</string>
     <string name="game_memory_the_game_s_and">内存：游戏的和手机的</string>
+    <string name="game_frametime_graph">帧时间图表</string>
     <string name="game_build_tag">版本标签</string>
     <string name="game_battery_temperature_and_level">电池温度和电量</string>
     <string name="game_cpu_clock_caps">CPU 频率上限</string>

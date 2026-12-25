@@ -2,6 +2,9 @@
 // Feature and extension choices follow the probe of android/spike (results/honor-pnm-n49.md): placed memory maps, buffer device addresses, update-after-bind arrays, display timing
 #if defined(__ANDROID__)
 #include "vka.h"
+#ifdef NX_LSFG
+#include "lsfg/zero.h"
+#endif
 #include <dlfcn.h>
 #include <sys/mman.h>
 #include <stdio.h>
@@ -301,6 +304,9 @@ static int init_once(void) {
     VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f11};
     if (x_ray) { fas.pNext = f13.pNext; frq.pNext = &fas; f13.pNext = &frq; }
     vk.vkGetPhysicalDeviceFeatures2(V.pd, &f2);
+#ifdef NX_LSFG
+    zero_device(f13.synchronization2 && f2.features.shaderStorageImageExtendedFormats);
+#endif
     V.image_compression_control = x_comp && comp.imageCompressionControl;
     V.rt_store = f2.features.shaderStorageImageWriteWithoutFormat;
     V.ray_query = x_ray && fas.accelerationStructure && frq.rayQuery && f12.bufferDeviceAddress && VKA_ENV("DM_VK_RT", 0);
@@ -342,6 +348,8 @@ static int init_once(void) {
     V.int64 = f2.features.shaderInt64;   // (enabled with the rest of f2)
     V.demote = f13.shaderDemoteToHelperInvocation && VKA_ENV("DM_VK_KILL_DEMOTE", 1);   // (enabled with the rest of f13; DM_VK_KILL_DEMOTE=0: early discards as built)
     V.bda = f12.bufferDeviceAddress; V.uab = f12.descriptorBindingSampledImageUpdateAfterBind && f12.descriptorBindingPartiallyBound && f12.runtimeDescriptorArray;
+    V.uab_img = V.uab && f12.descriptorBindingStorageImageUpdateAfterBind;
+    V.uab_tbuf = V.uab && f12.descriptorBindingStorageTexelBufferUpdateAfterBind;
     V.sampled_nonuniform = f12.shaderSampledImageArrayNonUniformIndexing;
     V.placed = placed && fmp.memoryMapPlaced; V.placed_range = placed && fmp.memoryMapRangePlaced; V.unmap_reserve = placed && fmp.memoryUnmapReserve;
     float prio = 1.f;

@@ -1342,7 +1342,7 @@ public final class MainActivity extends Activity {
         sharpRow.value(GameUpscaler.sharpName(GameUpscaler.sharp(this)));
         sharpRow.view.setVisibility(GameUpscaler.mode(this) == GameUpscaler.MODE_FSR ? View.VISIBLE : View.GONE);
         drsRow.value(Prefs.DRS_NAMES[Prefs.drs(this)]);
-        lsfgRow.value(Lsfg.on(this) ? (Lsfg.missingRequiredDll(this, null, Lsfg.choice(this, null)) ? "Chưa có Lossless.dll (Tắt)" : Lsfg.label(this, null) + (!Lsfg.nativeFg(this, null) && Lsfg.find(this) == null ? Tx.s(R.string.home_lossless_dll_missing) : "")) : Tx.s(R.string.game_off));   // Native FG only without LSFG (Lsfg.engine)
+        lsfgRow.value(Lsfg.on(this) ? (Lsfg.missingRequiredDll(this, null, Lsfg.choice(this, null)) ? "Chưa có Lossless.dll (Tắt)" : Lsfg.label(this, null) + (!Lsfg.nativeFg(this, null) && !Lsfg.zeroFg(this, null) && Lsfg.find(this) == null ? Tx.s(R.string.home_lossless_dll_missing) : "")) : Tx.s(R.string.game_off));   // Native FG / ZeroFG need no DLL
         lookRow.value(GameSettings.touchLookValue(this, null));
         panelRow.value(Tx.arr(R.array.arr_panel_look)[Prefs.panelSize(this)] + " · " + Tx.arr(R.array.arr_panel_look)[Prefs.panelText(this)]);
         refreshPlayerLabel();

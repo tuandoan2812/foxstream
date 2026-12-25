@@ -88,6 +88,8 @@ typedef struct thr {
     // when stopped in guest code the signal handler saves it into ctx_*; pcv lets the requester wait for "stopped", the paused thread wait for "resume",
     // and concurrent activity/context callers wait out an in-flight pause
     _Atomic int pause_req; int paused, act_busy, act_waiters;
+    int world;                 // this pause_req was set by dm_guest_stop_all (code cheats / stop-all), not SetThreadActivity; under G
+    uint64_t nat_sp;           // stack address on entry into outermost native HLE wait (dm_thread_native_wait); under G
     uint64_t *_Atomic svc_regs; uint64_t svc_pc, svc_x18;   // svc_x18: the guest's x18 at SVC entry (its thread slot; the gate frame holds the Apple platform register)
     // SVC exit without G: bit 0 = inside an SVC, bit 1 = a pause was requested. The exit clears bit 0 with one compare-and-swap when bit 1 is clear, and takes G only otherwise;
     // the requester sets bit 1 and treats the thread as stopped only if bit 0 was set, so a thread it counts as stopped in an SVC cannot leave the SVC without G (svc_regs stays valid for GetThreadContext3)
@@ -170,7 +172,7 @@ void dm_thread_mark_host(void) { thr_t *t = pthread_getspecific(g_keythr); if (t
 // Holding G. wake() clears wkind before the pthread resumes; it must already count as runnable in that window, even if Mach still reports WAITING / STOPPED.
 // Explicit host GPU work and contended native codec locks do not occupy a guest core. Ordinary host dispatch delays and HLE calls do, until a guest wait / sleep / exit or a service request (dm_thread_service_request) says otherwise.
 static int thr_runnable(const thr_t *t) {
-    return !t->wkind && !t->sleeping && !t->native_wait && !t->pause_req && !(t->host_work && *t->host_work);
+    return !t->wkind && !t->sleeping && !t->native_wait && !(t->pause_req && !t->world) && !(t->host_work && *t->host_work);
 }
 // Holding G. Whether t was made runnable for self's current handoff (by self, or by a thread that was) and has not blocked since
 static int thr_in_handoff(const thr_t *t, const thr_t *self) {
@@ -232,9 +234,10 @@ void dm_thread_native_wait(int entering) {
     thr_t *t = pthread_getspecific(g_keythr);
     if (!t) return;
     if (entering && dm_core_excl_held && dm_core_excl_release) dm_core_excl_release();
+    uint64_t cur_sp = (uint64_t)(uintptr_t)&t;
     pthread_mutex_lock(&G);
-    if (entering) { if (!t->native_wait++) t->gnat_t0 = now_ns(); hand_leave(t); }
-    else { if (!t->native_wait) die("unbalanced native HLE wait"); if (!--t->native_wait) t->gnat_ns += now_ns() - t->gnat_t0; }
+    if (entering) { if (!t->native_wait++) { t->gnat_t0 = now_ns(); t->nat_sp = cur_sp; } hand_leave(t); }
+    else { if (!t->native_wait) die("unbalanced native HLE wait"); if (!--t->native_wait) { t->gnat_ns += now_ns() - t->gnat_t0; t->nat_sp = 0; } }
     pthread_mutex_unlock(&G);
 }
 
@@ -540,6 +543,71 @@ static void pause_install(void) {
     struct sigaction sa = {.sa_sigaction = on_pause_sig, .sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART};
     sigemptyset(&sa.sa_mask);
     sigaction(SIGUSR2, &sa, NULL);
+}
+// Stop every guest thread briefly (for safe Android code-cheat writes in peanuts_cheats.inc).
+// Built on the SetThreadActivity SIGUSR2 pause path above. Holds G and g_world_mu on 0 until dm_guest_resume_all().
+static pthread_mutex_t g_world_mu = PTHREAD_MUTEX_INITIALIZER;
+static void world_release(void) {
+    for (thr_t *t = g_all; t; t = t->all) if (t->world) {
+        t->world = 0; if (!t->ctx_ok) t->paused = 0;
+        atomic_store(&t->pause_req, 0); atomic_fetch_and(&t->svc_state, ~2);
+        pthread_cond_broadcast(&t->pcv);
+    }
+}
+int dm_guest_stop_all(uint64_t timeout_ns) {
+    thr_t *me = pthread_getspecific(g_keythr);
+    uint64_t t0 = now_ns();
+    while (pthread_mutex_trylock(&g_world_mu)) {
+        if (now_ns() - t0 >= timeout_ns) return -2;
+        struct timespec ts = {0, 100000}; nanosleep(&ts, 0);
+    }
+    pthread_mutex_lock(&G);
+    for (;;) {
+        int pending = 0;
+        for (thr_t *t = g_all; t; t = t->all) {
+            if (t == me || !t->started || t->exited || t->host_owned) continue;
+            if (!t->world && !atomic_load(&t->pause_req)) {
+                t->world = 1; atomic_store(&t->pause_req, 1);
+                t->paused = (atomic_fetch_or(&t->svc_state, 2) & 1) != 0 || t->ctx_ok;
+            }
+            if (!t->paused && !t->native_wait) { pending++; pthread_kill(t->pt, SIGUSR2); }
+        }
+        if (!pending) return 0;   // G and g_world_mu remain held until dm_guest_resume_all
+        if (now_ns() - t0 >= timeout_ns) break;
+        pthread_mutex_unlock(&G);
+        { struct timespec ts = {0, 100000}; nanosleep(&ts, 0); }
+        pthread_mutex_lock(&G);
+    }
+    world_release();
+    pthread_mutex_unlock(&G); pthread_mutex_unlock(&g_world_mu);
+    return -1;
+}
+void dm_guest_resume_all(void) { world_release(); pthread_mutex_unlock(&G); pthread_mutex_unlock(&g_world_mu); }
+static int in_range(uint64_t v, uint64_t lo, uint64_t hi) { return v >= lo && v < hi; }
+static int stack_in_range(uint64_t sp, uint64_t top, uint64_t lo, uint64_t hi) {
+    sp &= ~7ull;
+    uint64_t end = top > sp && top - sp <= (8ull << 20) ? top : sp + (1ull << 20), buf[512];
+    for (uint64_t p = sp; p < end; ) {
+        size_t n = 4096 - (size_t)(p & 4095); if (n > end - p) n = (size_t)(end - p);
+        if (plat_mem_read(p, buf, n)) break;
+        for (size_t i = 0; i + 8 <= n; i += 8) if (in_range(buf[i / 8], lo, hi)) return 1;
+        p += n;
+    }
+    return 0;
+}
+int dm_guest_stopped_in(uint64_t lo, uint64_t hi) {
+    thr_t *me = pthread_getspecific(g_keythr); int n = 0;
+    for (thr_t *t = g_all; t; t = t->all) {
+        if (t == me || !t->started || t->exited || t->host_owned) continue;
+        const uint64_t *r = atomic_load(&t->svc_regs); int hit = 0; uint64_t sp = 0;
+        if (r) { hit = in_range(t->svc_pc, lo, hi); for (int i = 0; i < 31 && !hit; i++) hit = in_range(r[i], lo, hi); sp = r[99]; }
+        else if (t->ctx_ok) { hit = in_range(t->ctx_pc, lo, hi) || in_range(t->ctx_lr, lo, hi) || in_range(t->ctx_fp, lo, hi); for (int i = 0; i < 29 && !hit; i++) hit = in_range(t->ctx_x[i], lo, hi); sp = t->ctx_sp; }
+        else if (t->native_wait && t->nat_sp) { sp = t->nat_sp > 1024 ? t->nat_sp - 1024 : t->nat_sp; }
+        else hit = 1;
+        if (!hit && sp) hit = stack_in_range(sp, t->stack_top, lo, hi);
+        n += hit;
+    }
+    return n;
 }
 // Horizon svc::ThreadContext (arm64, 0x320 bytes)
 typedef struct { uint64_t r[29], fp, lr, sp, pc; uint32_t pstate, pad; __uint128_t v[32]; uint32_t fpcr, fpsr; uint64_t tpidr; } hz_ctx_t;
@@ -1333,8 +1401,9 @@ static int svc_thread_impl(int num, uint64_t *regs) {
             act_wait(t);
             if (!t->started || t->exited) r = R_BAD_STATE;
             else if (act == 1) {
-                if (atomic_load(&t->pause_req)) r = R_BAD_STATE;
+                if (atomic_load(&t->pause_req) && !t->world) r = R_BAD_STATE;
                 else {
+                    t->world = 0;
                     atomic_store(&t->pause_req, 1);
                     int st = atomic_fetch_or(&t->svc_state, 2);
                     if (st & 1) t->paused = 1;

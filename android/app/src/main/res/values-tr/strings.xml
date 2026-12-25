@@ -1044,6 +1044,7 @@
     <string name="second_screen_note">Otomatik mod, bellek azaldığında diğer dahili ekranı karartır. Her zaman seçeneği ekranı oyun başlar başlamaz karartır. Sonraki açılışta uygulanır.</string>
     <string name="game_auto">Otomatik</string>
     <string name="game_memory_the_game_s_and">Bellek: oyunun ve telefonun</string>
+    <string name="game_frametime_graph">Kare süresi grafiği</string>
     <string name="game_build_tag">Sürüm etiketi</string>
     <string name="game_battery_temperature_and_level">Pil sıcaklığı ve seviyesi</string>
     <string name="game_cpu_clock_caps">CPU saat sınırları</string>

@@ -70,10 +70,19 @@ void nxhost_audio_volume(float gain);
 #pragma weak nxhost_display_revote
 #pragma weak nxhost_overlay_set
 #pragma weak nxhost_overlay_state
+#pragma weak nxhost_pn_ovl_block
+void nxhost_pn_ovl_block(int slot, void *px, int w, int h, int stride);
+#pragma weak nxhost_pn_ft_read
+int nxhost_pn_ft_read(float *out_ms, int n);
+#pragma weak nxhost_pn_graph_rect
+void nxhost_pn_graph_rect(int x, int y, int w, int h);
+#pragma weak nxhost_pn_overlay_corner
+void nxhost_pn_overlay_corner(int corner);
 #pragma weak nxhost_framegen_set
 #pragma weak nxhost_framegen_quality
 #pragma weak nxhost_framegen_status
 #pragma weak nxhost_framegen_engine
+#pragma weak nxhost_framegen_zero
 #pragma weak nxhost_picture_place
 #pragma weak nxhost_fps_cap_set
 #pragma weak nxhost_fps_cap_status
@@ -559,11 +568,25 @@ JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_displayRevote(JNIEnv *en
 // empties the slot; false = the present does not draw it (or a host without it): the launcher's views show it. The state: 1 drawn, 0 not yet, -1 not drawn by the present
 JNIEXPORT jboolean JNICALL Java_dev_nxnative_android_Native_overlaySet(JNIEnv *env, jclass cls, jint slot, jobject px, jint w, jint h, jint stride) {
     (void)cls; if (!nxhost_overlay_set) return JNI_FALSE;
-    const void *p = px ? (*env)->GetDirectBufferAddress(env, px) : NULL;
+    void *p = px ? (*env)->GetDirectBufferAddress(env, px) : NULL;
     if (p && (w <= 0 || h <= 0 || stride < w * 4 || (jlong)stride * h > (*env)->GetDirectBufferCapacity(env, px))) p = NULL;
+    if (nxhost_pn_ovl_block) nxhost_pn_ovl_block(slot, p, p ? w : 0, p ? h : 0, stride);
     return nxhost_overlay_set(slot, p, p ? w : 0, p ? h : 0, stride) ? JNI_TRUE : JNI_FALSE;
 }
 JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_overlayState(JNIEnv *env, jclass cls) { (void)env; (void)cls; return nxhost_overlay_state ? nxhost_overlay_state() : -1; }
+JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_frameTimes(JNIEnv *env, jclass cls, jfloatArray out) {
+    (void)cls; if (!nxhost_pn_ft_read || !out) return 0;
+    jsize n = (*env)->GetArrayLength(env, out); if (n > 512) n = 512;
+    float buf[512]; int m = nxhost_pn_ft_read(buf, (int)n);
+    if (m > 0) (*env)->SetFloatArrayRegion(env, out, 0, m, buf);
+    return (jint)m;
+}
+JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_graphRect(JNIEnv *env, jclass cls, jint x, jint y, jint w, jint h) {
+    (void)env; (void)cls; if (nxhost_pn_graph_rect) nxhost_pn_graph_rect(x, y, w, h);
+}
+JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_overlayCorner(JNIEnv *env, jclass cls, jint corner) {
+    (void)env; (void)cls; if (nxhost_pn_overlay_corner) nxhost_pn_overlay_corner(corner);
+}
 
 // Frame generation (nxhost_framegen_set / _status): the in-game settings, and the state with its reason as "<state> <reason>" (state 0 off, 1 generating, 2 on and not
 // generating, -1 unavailable; "-2 ..." when this host has no frame generation)
@@ -575,6 +598,9 @@ JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_frameGenQuality(JNIEnv *
 }
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_frameGenEngine(JNIEnv *env, jclass cls, jboolean nativeFg) {
     (void)env; (void)cls; if (nxhost_framegen_engine) nxhost_framegen_engine(nativeFg);
+}
+JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_frameGenZero(JNIEnv *env, jclass cls, jboolean zeroFg) {
+    (void)env; (void)cls; if (nxhost_framegen_zero) nxhost_framegen_zero(zeroFg);
 }
 JNIEXPORT jstring JNICALL Java_dev_nxnative_android_Native_frameGenStatus(JNIEnv *env, jclass cls) {
     (void)cls; char buf[300], out[320];
@@ -727,9 +753,22 @@ JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_hold60Set(JNIEnv *env, j
 // A cheat on or off by its key, live from the in-game panel's Cheats section (Native.cheatSet): 1 now in that state, 0 no plain cheat, -1 no such key, -2 not in this host
 #pragma weak nxhost_cheat_set
 int nxhost_cheat_set(const char *key, int on);   // hle_cheats.c dm_cheat_set
+#pragma weak nxhost_cheat_status
+size_t nxhost_cheat_status(char *out, size_t cap);   // peanuts_cheats.inc
+#pragma weak nxhost_cheats_reload
+int nxhost_cheats_reload(void);   // peanuts_cheats.inc
 JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_cheatSet(JNIEnv *env, jclass cls, jstring key, jboolean on) {
     (void)cls; if (!nxhost_cheat_set) return -2;
     char *k = jstr(env, key); int r = k ? nxhost_cheat_set(k, on ? 1 : 0) : -1; free(k); return r;
+}
+JNIEXPORT jstring JNICALL Java_dev_nxnative_android_Native_cheatStatus(JNIEnv *env, jclass cls) {
+    (void)cls; if (!nxhost_cheat_status) return (*env)->NewStringUTF(env, "");
+    char *buf = calloc(1, 32768); if (!buf) return (*env)->NewStringUTF(env, "");
+    nxhost_cheat_status(buf, 32768);
+    jstring s = (*env)->NewStringUTF(env, buf); free(buf); return s;
+}
+JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_cheatsReload(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls; return nxhost_cheats_reload ? nxhost_cheats_reload() : -2;
 }
 // A change of active display updates VI before the game receives mode and resolution events.
 #pragma weak nxhost_display_changed

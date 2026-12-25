@@ -1056,6 +1056,7 @@
     <string name="second_screen_note">Tryb automatyczny wygasza drugi wbudowany ekran przy małej ilości pamięci. Opcja Zawsze wygasza go od początku gry. Zmiana działa od następnego uruchomienia.</string>
     <string name="game_auto">Auto</string>
     <string name="game_memory_the_game_s_and">Pamięć: gry i telefonu</string>
+    <string name="game_frametime_graph">Wykres czasu klatki</string>
     <string name="game_build_tag">Znacznik wersji</string>
     <string name="game_battery_temperature_and_level">Temperatura i poziom baterii</string>
     <string name="game_cpu_clock_caps">Limity taktowania CPU</string>

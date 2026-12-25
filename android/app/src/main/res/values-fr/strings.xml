@@ -1050,6 +1050,7 @@
     <string name="second_screen_note">Le mode automatique noircit le second écran intégré si la mémoire vient à manquer. Le mode Toujours le fait dès le démarrage du jeu. Prend effet au prochain lancement.</string>
     <string name="game_auto">Auto</string>
     <string name="game_memory_the_game_s_and">Mémoire : celle du jeu et celle du téléphone</string>
+    <string name="game_frametime_graph">Graphique de temps d\'image</string>
     <string name="game_build_tag">Étiquette de version</string>
     <string name="game_battery_temperature_and_level">Température et niveau de la batterie</string>
     <string name="game_cpu_clock_caps">Plafonds d\'horloge du CPU</string>

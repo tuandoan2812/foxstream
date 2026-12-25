@@ -1068,6 +1068,7 @@
     <string name="second_screen_note">يُعتّم الوضع التلقائي الشاشة المدمجة الأخرى عند ضغط الذاكرة. يُعتّمها خيار «دائمًا» منذ بدء اللعبة. يسري التغيير عند التشغيل التالي.</string>
     <string name="game_auto">تلقائي</string>
     <string name="game_memory_the_game_s_and">الذاكرة: للعبة وللهاتف</string>
+    <string name="game_frametime_graph">رسم زمن الإطار</string>
     <string name="game_build_tag">وسم الإصدار</string>
     <string name="game_battery_temperature_and_level">حرارة البطارية ومستواها</string>
     <string name="game_cpu_clock_caps">حدود تردد CPU</string>

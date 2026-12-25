@@ -29,7 +29,9 @@ CAPS = {1: 'Shader', 2: 'Geometry', 3: 'Tessellation', 25: 'ImageGatherExtended'
         55: 'StorageImageReadWithoutFormat', 56: 'StorageImageWriteWithoutFormat', 57: 'MultiViewport', 61: 'GroupNonUniform', 62: 'GroupNonUniformVote',
         63: 'GroupNonUniformArithmetic', 64: 'GroupNonUniformBallot', 65: 'GroupNonUniformShuffle', 66: 'GroupNonUniformShuffleRelative', 67: 'GroupNonUniformClustered',
         68: 'GroupNonUniformQuad', 4423: 'SubgroupBallotKHR', 4431: 'SubgroupVoteKHR', 5251: 'GeometryShaderPassthroughNV', 5254: 'ShaderViewportIndexLayerEXT',
-        5255: 'ShaderViewportMaskNV', 5347: 'PhysicalStorageBufferAddresses', 5363: 'FragmentShaderSampleInterlockEXT', 5372: 'FragmentShaderShadingRateInterlockEXT',
+        5255: 'ShaderViewportMaskNV', 5301: 'ShaderNonUniform', 5307: 'SampledImageArrayNonUniformIndexing',
+        5309: 'StorageImageArrayNonUniformIndexing', 5312: 'StorageTexelBufferArrayNonUniformIndexing',
+        5347: 'PhysicalStorageBufferAddresses', 5363: 'FragmentShaderSampleInterlockEXT', 5372: 'FragmentShaderShadingRateInterlockEXT',
         5378: 'FragmentShaderPixelInterlockEXT', 5379: 'DemoteToHelperInvocation', 6022: 'CooperativeMatrixKHR', 6033: 'AtomicFloat32AddEXT',
         5013: 'ImageGatherBiasLodAMD', 5568: 'IntegerFunctions2INTEL', 5283: 'MeshShadingEXT'}
 
@@ -2829,3 +2831,47 @@ def hmma_lds(m, keep=None):
     m.index()
     promote_locals(m)
     return calls
+
+
+def mark_pool_nonuniform(m, img_pools, tbuf_pools):
+    """Decorate dynamic access chains and loads of bindless set-1 storage image / storage texel buffer pools with NonUniform and required capabilities."""
+    DEC_NON_UNIFORM = 5300
+    CAP_SHADER_NON_UNIFORM = 5301
+    CAP_STORAGE_IMG_NON_UNIFORM = 5309
+    CAP_STORAGE_TBUF_NON_UNIFORM = 5312
+    targets = set(img_pools) | set(tbuf_pools)
+    if not targets: return 0
+    to_dec = set()
+    used_img, used_tbuf = False, False
+    ac_ids = set()
+    for x in m.ins:
+        op = x[0] & 0xffff
+        if op in (OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN) and len(x) >= 5 and x[3] in targets:
+            ac_ids.add(x[2])
+            to_dec.add(x[2])
+            if x[3] in img_pools: used_img = True
+            if x[3] in tbuf_pools: used_tbuf = True
+        elif op in (OP_LOAD, OP_COPY_OBJECT) and len(x) >= 4 and x[3] in ac_ids:
+            to_dec.add(x[2])
+    if not to_dec: return 0
+    need_caps = {CAP_SHADER_NON_UNIFORM}
+    if used_img: need_caps.add(CAP_STORAGE_IMG_NON_UNIFORM)
+    if used_tbuf: need_caps.add(CAP_STORAGE_TBUF_NON_UNIFORM)
+    need_caps -= set(m.caps)
+    if need_caps:
+        at = max(k for k, y in enumerate(m.ins) if (y[0] & 0xffff) == OP_CAPABILITY) + 1
+        for c in sorted(need_caps):
+            m.ins.insert(at, [2 << 16 | OP_CAPABILITY, c])
+            at += 1
+    ext_name = 'SPV_EXT_descriptor_indexing'
+    has_ext = any((y[0] & 0xffff) == OP_EXTENSION and string_at(y, 1)[0] == ext_name for y in m.ins)
+    if not has_ext and m.header[1] < 0x00010500:
+        at = max(k for k, y in enumerate(m.ins) if (y[0] & 0xffff) in (OP_CAPABILITY, OP_EXTENSION)) + 1
+        m.ins.insert(at, [1 + len(lit_string(ext_name)) << 16 | OP_EXTENSION, *lit_string(ext_name)])
+    already = {y[1] for y in m.ins if (y[0] & 0xffff) == OP_DECORATE and len(y) >= 3 and y[2] == DEC_NON_UNIFORM}
+    add = sorted(to_dec - already)
+    if add:
+        at = max(k for k, y in enumerate(m.ins) if (y[0] & 0xffff) in (OP_DECORATE, OP_MEMBER_DECORATE)) + 1
+        m.ins[at:at] = [[3 << 16 | OP_DECORATE, ident, DEC_NON_UNIFORM] for ident in add]
+    m.index()
+    return len(add)

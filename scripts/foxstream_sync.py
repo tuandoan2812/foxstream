@@ -1164,11 +1164,13 @@ def patch_shader_chain_sources() -> None:
 # Peanuts Core Group 1 Integration (Items 1, 2, 3, 4 — pulled from tuandoan2812/peanuts_custom)
 # ---------------------------------------------------------------------------
 FOX_PEANUTS_HOOKS_C = """\
-// FoxStream bridge for Peanuts Group 1 host modules (peanuts_audiosync.c / peanuts_gpufloor.c).
+// FoxStream bridge for Peanuts host modules (audiosync, frametime ring buffer, live Vulkan overlay graph).
 // Called once per presented game frame from dm/gfx/vk_android/vka_present.c.
 #include <stdint.h>
 #include <time.h>
 #include "peanuts_audiosync.h"
+#include "peanuts_frametime.h"
+#include "peanuts_graph.h"
 
 __attribute__((weak)) int nvn_game_fps(void);
 __attribute__((weak)) int nxhost_fps_limit_get(void);
@@ -1181,6 +1183,8 @@ void fox_peanuts_tick(void) {
     int lim = nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0;
     if (gfps <= 0) gfps = 60;
     pn_as_frame(now, (lim > 0 && lim < gfps) ? lim : gfps);
+    pn_ft_push(now);
+    pn_graph_frame();
 }
 """
 

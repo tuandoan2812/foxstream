@@ -23,9 +23,12 @@ VkImage vka_fgmv_direct(uint64_t count, unsigned fk, const vka_fgui_frame *u, in
 #ifdef NX_LSFG
 #include "vka_fg_pace.h"
 #include "lsfg/lsfg.h"
+#include "lsfg/lsfg_budget.h"
+#include "lsfg/lsfg_hex.h"
+#include "lsfg/zero.h"
 #endif
 
-static _Atomic int g_on = -1, g_mult = 2, g_target, g_flow = 75, g_quality, g_state;   // g_state: 0 off, 1 generating, 2 on and not generating, -1 unavailable
+static _Atomic int g_on = -1, g_mult = 2, g_target, g_flow = 75, g_quality, g_zero = -1, g_state;   // g_state: 0 off, 1 generating, 2 on and not generating, -1 unavailable
 static char g_reason[256] = "off";
 static pthread_mutex_t g_rmu = PTHREAD_MUTEX_INITIALIZER;
 #define FB "Native FG is not available for this game: "   // the fallback's status (vka_fgprof_fallback)
@@ -42,6 +45,10 @@ static void settings_init(void) {
     if ((e = getenv("DM_LSFG_TARGET"))) atomic_store(&g_target, atoi(e));
     if ((e = getenv("DM_LSFG_FLOW"))) atomic_store(&g_flow, atoi(e));
     if ((e = getenv("DM_LSFG_QUALITY"))) atomic_store(&g_quality, atoi(e) != 0);
+    if (atomic_load(&g_zero) == -1) {
+        e = getenv("DM_ZEROFG");
+        atomic_store(&g_zero, e && atoi(e) ? 1 : 0);
+    }
     e = getenv("DM_LSFG");
     atomic_compare_exchange_strong(&g_on, &exp, e && atoi(e) ? 1 : 0);
 }
@@ -56,6 +63,10 @@ void nxhost_framegen_set(int on, int multiplier, int target_rate, int flow_pct) 
 void nxhost_framegen_quality(int quality) {
     settings_init();
     if (atomic_exchange(&g_quality, quality != 0) != (quality != 0)) VLOG("frame generation: %s shaders", quality ? "quality" : "performance");
+}
+void nxhost_framegen_zero(int zero) {
+    settings_init();
+    if (atomic_exchange(&g_zero, zero != 0) != (zero != 0)) VLOG("frame generation: engine -> %s", zero ? "ZeroFG" : "LSFG");
 }
 
 int nxhost_framegen_status(char *buf, int n) {
@@ -162,7 +173,13 @@ static struct {
     size_t fit_held, fit_pending; double fit_since; int fit_set;   // the refresh cap's held verdict (cap_hold)
     int auto_flow, af_user, af_dir; double af_since, fg_ms, fg_at;   // the flow the GPU time allows (autoflow), the GPU time's average and when it was last measured
     int in_pre[2], in_mv[2];           // each chain input holds the picture without UI / its frame had DLSS motion vectors (vka_fgui.c)
+    int hex, hex_requested;            // Hexagon NPU Tier 2 active / requested
 } F;
+static struct {
+    int enabled, paced;
+    vka_img *input[2];
+    VkImageView view[2];
+} Z;
 
 // The pacing seam: all the frame generation takes from the pacer (lsfg/lsfg_pacer.c, GPL-3.0-or-later) is a plan (warm, the generated frames for the next game frame),
 // the smoothed game frame interval, the count it is told was generated, and its floor for the status. A pacer of another licence would replace these five.
@@ -201,7 +218,16 @@ static int device_ok(void) {
 }
 
 static int load(void) {
+    int want_zero = atomic_load(&g_zero) > 0;
+    if (Z.enabled != want_zero) {
+        teardown();
+        Z.enabled = want_zero;
+        F.state = 0;
+    }
     if (F.state) return F.state > 0;
+    Z.paced = Z.enabled && V.display_timing && VKA_ENV("DM_ZEROPACER", 1);
+    if (Z.enabled) { F.state = 1; return 1; }
+    if (F.mods.n) { F.state = 1; return 1; }
     if (!device_ok()) return 0;
     const char *path = getenv("DM_LSFG_DLL");
     if (!path || !*path) { unavailable("%s", "no Lossless.dll (the launcher looks in Documents/Emulation/bios, Switch2 and the app's files; or pick it in the launcher)"); return 0; }
@@ -218,9 +244,18 @@ static void lsfg_unpin_done(void) {
     for (int i = 0; i < NFG; i++) if (F.fr[i].fence && vk.vkWaitForFences(V.dev, 1, &F.fr[i].fence, VK_TRUE, 0) == VK_SUCCESS) vka_fgui_unpin((unsigned)i);
 }
 static void teardown(void) {
-    if (!F.chain && !F.out[0]) return;
+    if (!F.chain && !F.out[0] && !Z.input[0]) return;
     vka_queue_idle();   // (a CPU wait: a gate holding the queue opens, vka_dev.c)
     vka_fg_unpin_done();
+    zero_close();
+    for (int i = 0; i < 2; i++) {
+        if (Z.view[i]) vk.vkDestroyImageView(V.dev, Z.view[i], NULL);
+        if (Z.input[i]) vka_tex_drop(Z.input[i]);
+        Z.view[i] = VK_NULL_HANDLE;
+        Z.input[i] = NULL;
+    }
+    lsfg_hex_close();
+    F.hex = F.hex_requested = 0;
     for (int i = 0; i < NFG; i++) {
         if (F.fr[i].held) { vka_tex_drop(F.fr[i].held); F.fr[i].held = NULL; }
         if (F.fr[i].raw) { vka_tex_drop(F.fr[i].raw); F.fr[i].raw = NULL; }
@@ -294,6 +329,19 @@ static int rebuild_now(VkExtent2D e, int flow, size_t gens, int quality) {
     VkImage imgs[LSFG_MAX_GENERATIONS] = {0};
     for (size_t i = 0; i < gens && i < LSFG_MAX_GENERATIONS; i++) { if (!(F.out[i] = out_new(e, (int)i, &F.out_view[i]))) { teardown(); return 0; } imgs[i] = F.out[i]->img; }
     uint64_t t0 = now_ns();
+    if (Z.enabled) {
+        for (int i = 0; i < 2; i++) {
+            Z.input[i] = out_new(e, LSFG_MAX_GENERATIONS + i, &Z.view[i]);
+            if (!Z.input[i]) { teardown(); return 0; }
+        }
+        if (!zero_open(vk.vkGetInstanceProcAddr, V.inst, V.pd, V.dev, e, (unsigned)gens, Z.paced)) {
+            teardown();
+            return 0;
+        }
+        F.ext = e; F.flow = flow; F.gens = gens; F.quality = quality; F.cgen++;
+        VLOG("ZeroFG 1.3.0: %ux%u, up to %zu generated, ZeroPacer %s", e.width, e.height, gens, Z.paced ? "on" : "off");
+        return 1;
+    }
     F.chain = lsfg_chain_new(&F.mods, e, flow ? flow / 100.0f : 1.0f, gens, quality, imgs, F.out_view);
     if (!F.chain) { teardown(); return 0; }
     F.ext = e; F.flow = flow; F.gens = gens; F.quality = quality; F.cgen++;
@@ -328,10 +376,12 @@ static void gputime_take(unsigned k) {   // slot k's fence is signalled
     if (T.get(V.dev, T.qp, 2 * k, 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) || t[1] <= t[0]) return;
     if (TA.serial != F.fr[k].serial || TA.cgen != F.fr[k].cgen) { memset(&TA, 0, sizeof TA); TA.serial = F.fr[k].serial; TA.cgen = F.fr[k].cgen; }
     double ms = (double)(t[1] - t[0]) * T.tick / 1e6;
-    if (F.fr[k].ng && F.fr[k].flow == F.flow) { F.fg_ms = F.fg_ms > 0 ? F.fg_ms + (ms - F.fg_ms) * 0.1 : ms; F.fg_at = mono_s(); }   // (autoflow: this chain's frames that generated)
+    if (Z.paced && F.fr[k].ng && F.fr[k].cgen == F.cgen) zero_duration(t[0] * T.tick, t[1] * T.tick);
+    if (!F.hex && F.fr[k].ng && F.fr[k].flow == F.flow) { F.fg_ms = F.fg_ms > 0 ? F.fg_ms + (ms - F.fg_ms) * 0.1 : ms; F.fg_at = mono_s(); }   // (autoflow: this chain's frames that generated)
     TA.n++; TA.sum += ms; TA.ng += (double)F.fr[k].ng; if (ms > TA.max) TA.max = ms;
     if (TA.n == 600) {
-        VLOG("frame generation: GPU %.2f ms a game frame on average (%.2f at most), %.2f generated frames a game frame, %s order, %s shaders, %ux%u flow %d%%; %u game frames "
+        if (Z.enabled) VLOG("ZeroFG: GPU %.2f ms average (%.2f max) at %ux%u", TA.sum / TA.n, TA.max, F.ext.width, F.ext.height);
+        else VLOG("frame generation: GPU %.2f ms a game frame on average (%.2f at most), %.2f generated frames a game frame, %s order, %s shaders, %ux%u flow %d%%; %u game frames "
              "not generated meanwhile for a still picture", TA.sum / TA.n, TA.max, TA.ng / TA.n, TA.serial ? "serial (DM_LSFG_SCHED=0)" : "wavefront",
              F.quality ? "quality" : "performance", F.ext.width, F.ext.height, F.flow, F.still_frames);
         int s = TA.serial; unsigned cg = TA.cgen; memset(&TA, 0, sizeof TA); TA.serial = s; TA.cgen = cg; F.still_frames = 0;
@@ -346,7 +396,11 @@ static float half_f(uint16_t h) {
     return s ? -v : v;
 }
 static void fg_dump(unsigned k, uint64_t count, size_t ng) {
-    lsfg_dbg_img im[16]; int n = lsfg_chain_debug_images(F.chain, im, 12);
+    lsfg_dbg_img im[16]; int n = 0;
+    if (Z.enabled) {
+        im[n++] = (lsfg_dbg_img){Z.input[(count & 1) ^ 1]->img, F.ext, VK_FORMAT_R8G8B8A8_UNORM, "previous"};
+        im[n++] = (lsfg_dbg_img){Z.input[count & 1]->img, F.ext, VK_FORMAT_R8G8B8A8_UNORM, "current"};
+    } else n = lsfg_chain_debug_images(F.chain, im, 12);
     for (size_t g = 0; g < ng && n < 16; g++) { static const char *gn[3] = {"gen0", "gen1", "gen2"}; im[n++] = (lsfg_dbg_img){F.out[g]->img, F.ext, VK_FORMAT_R8G8B8A8_UNORM, gn[g]}; }
     VkDeviceSize off[16], tot = 0;
     for (int i = 0; i < n; i++) { int bpp = im[i].fmt == VK_FORMAT_R8_UNORM ? 1 : im[i].fmt == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : 4; off[i] = tot; tot += ((VkDeviceSize)im[i].ext.width * im[i].ext.height * bpp + 255) & ~(VkDeviceSize)255; }
@@ -465,18 +519,15 @@ static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t 
         int pw = 0, ph = 0; vka_present_picture_size(cw, ch, &pw, &ph);
         if (pw >= 64 && ph >= 64 && pw < cw && ph < ch) { e = (VkExtent2D){(uint32_t)pw, (uint32_t)ph}; fit = 1; }
     }
+    if (Z.enabled) { target = 0; flow = 100; }
     // Room for the generated frames the settings can ask for (each has working images of its own, lsfg_chain.c): the multiplier's, or all with a target rate. A larger
     // multiplier makes the chain again; a smaller one keeps it until it is made again for another reason
     size_t gens = target > 0 ? LSFG_MAX_GENERATIONS : (size_t)((mult < 2 ? 2 : mult > 4 ? 4 : mult) - 1);
     // The shader set: quality when asked for and the DLL has it (else performance, said once in the log and in the status)
-    int quality = atomic_load(&g_quality) && F.mods.quality;
-    if (atomic_load(&g_quality) && !F.mods.quality) VRED_ONCE("frame generation: quality asked for, but this Lossless.dll has no quality shader set: performance");
-    // Autoflow (DM_LSFG_AUTOFLOW=<% of the game's frame interval>, live, default 25; 0 = off): the flow resolution the user picked is the most it uses. While frame
-    // generation's measured GPU time (DM_LSFG_GPUTIME; the average of the frames that generated, at this chain's flow) takes more than that share of the game's frame
-    // interval for 2 s, the flow drops a step of 25 points (not under 25 %); while a step up would keep it under 0.8 of the share (the time taken to grow with the flow's
-    // area) for 10 s, it rises a step, never above the user's. Each step makes the chain again (its pipelines are kept). The pacer only drops generated frames when the
-    // game slows; this lowers their cost first
-    {
+    int quality = !Z.enabled && atomic_load(&g_quality) && F.mods.quality;
+    if (!Z.enabled && atomic_load(&g_quality) && !F.mods.quality) VRED_ONCE("frame generation: quality asked for, but this Lossless.dll has no quality shader set: performance");
+    // Autoflow (DM_LSFG_AUTOFLOW=<% of the game's frame interval>, live, default 25; 0 = off): LSFG GPU only
+    if (!Z.enabled) {
         int user = flow > 0 ? flow : 100, budget = VKA_ENV("DM_LSFG_AUTOFLOW", 25);
         if (budget <= 0 || !F.auto_flow || F.auto_flow > user || F.af_user != user) { F.auto_flow = user; F.af_user = user; F.af_dir = 0; }
         else if (F.fg_ms > 0 && tnow - F.fg_at < 1.0 && pace_interval() > 0) {
@@ -493,8 +544,8 @@ static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t 
         } else F.af_dir = 0;
         flow = F.auto_flow;
     }
-    if (!F.chain || F.ext.width != e.width || F.ext.height != e.height || F.flow != flow || F.gens < gens || F.quality != quality) {
-        if (!rebuild(e, flow, gens, quality)) { vka_tex_drop(im); unavailable("%s", "the frame generation chain could not be made (see the [RED] lines)"); vka_fps_fg(-1, 1); return 0; }
+    if ((!F.chain && !Z.input[0]) || F.ext.width != e.width || F.ext.height != e.height || F.flow != flow || F.gens < gens || F.quality != quality) {
+        if (!rebuild(e, flow, gens, quality)) { vka_tex_drop(im); unavailable("%s", Z.enabled ? "ZeroFG unavailable on this GPU or at this resolution" : "the frame generation chain could not be made (see the [RED] lines)"); vka_fps_fg(-1, 1); return 0; }
     }
     size_t cap = F.gens;   // the generated frames a game frame can have
     // The game frame's interval from the game's side (DM_LSFG_PACE_GAME, live, on): measured here, on the present thread, a present backlog lengthened it, the holds with
@@ -510,7 +561,7 @@ static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t 
     size_t ng = warm && F.warm_streak >= 2 ? plan.generations : 0;
     if (ng > cap) ng = cap;
     probe_poll();   // (the still-picture check: the submissions done since; LSFG's chain only)
-    int still = ng && F.still >= 2 && F.probe_buf && VKA_ENV("DM_LSFG_STILL", 1);
+    int still = !F.hex && !Z.enabled && ng && F.still >= 2 && F.probe_buf && VKA_ENV("DM_LSFG_STILL", 1);
     if (still) { ng = 0; pace_issued(0); F.still_frames++; }
     // The panel shows one image a refresh (FIFO): more images per game frame than refreshes in the game's period hold the present thread, and the game behind it, to a
     // fraction of its rate. The window asks for the output rate (out_period above), but the system may keep the panel lower: on the Honor phone (LTPO) it sometimes stayed at
@@ -538,7 +589,23 @@ static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t 
         if (ng > fit_n) { ng = fit_n; capped = 1; pace_issued(ng); }   // the pacer counts what was generated (its unloaded rate is measured on frames without)
     }
 
-    unsigned k = F.fi % NFG;
+    // Optional Hexagon NPU Tier 2 offload (2x, performance, fixed rate) + BacterIA HUD protection
+    int request_hex = !Z.enabled && !target && mult == 2 && !quality && (!rns || !F.fit_set || F.fit_held) &&
+        getenv("DM_LSFG_DSP_DIR") && VKA_ENV("DM_LSFG_HEXAGON", 1);
+    int hex = request_hex && lsfg_hex_ready(e, flow, tnow);
+    if ((!request_hex && F.hex_requested) || (!hex && F.hex)) {
+        vka_queue_idle();
+        lsfg_hex_close();
+    }
+    F.hex_requested = request_hex;
+    int hud_hold = hex && lsfg_hex_hud(period);
+    if (F.hex != hex) {
+        F.fg_ms = 0; F.af_dir = 0; F.still = 0;
+        F.warm_streak = 0; ng = 0; pace_issued(0);
+        F.hex = hex;
+    }
+
+    unsigned k = F.fi % (Z.enabled ? 2 : NFG);
     if (!F.fr[k].cb) {
         if (!F.pool) { VkCommandPoolCreateInfo pi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = V.qf}; vk.vkCreateCommandPool(V.dev, &pi, NULL, &F.pool); }
         VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = F.pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
@@ -548,6 +615,10 @@ static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t 
     if (!fg_slot_ready(F.fr[k].fence)) { vka_tex_drop(im); return 0; }
     F.fi++;
     gputime_take(k); probe_poll();
+    if (Z.enabled) {
+        ng = zero_plan((unsigned)mult, (unsigned)ng, now_ns(), rns);
+        pace_issued(ng);
+    }
     vka_fgt_fg_done(k);   // the slot's last timestamps
     vka_fgui_post_done(k);   // the slot's cut decision (DM_FG_CUT_LOG)
     if (F.fr[k].held) { vka_tex_drop(F.fr[k].held); F.fr[k].held = NULL; }
@@ -562,18 +633,25 @@ static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t 
     vka_crumb_present(cb, CRP_START, "frame generation");   // DM_VK_CRUMBS>=1: the present's lane (vka_exec.c); present_main named the present
     // DM_LSFG_SCHED=0 (live): the generated frames one after another with a barrier before every pass (Eden's order) instead of the wavefront (lsfg_chain.c), for A/B.
     // DM_LSFG_GPUTIME: LSFG's chain only (the motion-vector engine has its own timing, vka_fgmv.c)
-    int in_order = !VKA_ENV("DM_LSFG_SCHED", 1), timed = ng && VKA_ENV("DM_LSFG_GPUTIME", 1) && gputime_ok();
+    int in_order = !VKA_ENV("DM_LSFG_SCHED", 1), timed = !hex && ng && VKA_ENV("DM_LSFG_GPUTIME", 1) && gputime_ok();
     if (timed) T.reset(cb, T.qp, 2 * k, 2);
     vka_barrier(cb);   // the replay's writes to the window texture, and the presents still reading the outputs (earlier submissions)
     if (timed) T.write(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, T.qp, 2 * k);
     vka_fgt_fg_begin(cb, k);
+    if (Z.enabled && !count) {
+        for (int i = 0; i < 2; i++)
+            vka_img_barrier(cb, Z.input[i]->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+        for (size_t i = 0; i < F.gens; i++)
+            vka_img_barrier(cb, F.out[i]->img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+    }
     // DM_FG_UI=layer: the chain reads this frame's picture without UI (vka_fgui.c), when its frame has one of the chain's size
     vka_fgui_frame u; int ugot = vka_fgui_take(serial, &u, k);   // (pinned until this slot's fence)
     if (ugot && u.has_ui) vka_fgui_ndsr_layer(cb, k, im, cx, cy, cw, ch, &u);   // fg_ui_src ndsr: C's UI layer from its window image, before its first read (else no picture without UI)
-    VkImage in_c = lsfg_chain_input(F.chain, count);   // the input this frame is copied into
+    VkImage in_c = Z.enabled ? Z.input[count & 1]->img : lsfg_chain_input(F.chain, count);   // the input this frame is copied into
+    VkImage in_prev = Z.enabled ? Z.input[(count + 1) & 1]->img : lsfg_chain_input(F.chain, count + 1);
     // ... only while C's UI layer can be put over the generated frames after them (vka_fgpost.h): else the picture with UI
-    int want_pre = ugot && u.has_ui && vka_fgui_layer() && u.w == e.width && u.h == e.height && !cx && !cy, cutg = vka_fgui_cut();
-    int use_pre = fgpost_use_pre(want_pre, 1, want_pre && vka_fgui_post_can(k, lsfg_chain_input(F.chain, count + 1), in_c));
+    int want_pre = !Z.enabled && !hex && ugot && u.has_ui && vka_fgui_layer() && u.w == e.width && u.h == e.height && !cx && !cy, cutg = !Z.enabled && !hex && vka_fgui_cut();
+    int use_pre = fgpost_use_pre(want_pre, 1, want_pre && vka_fgui_post_can(k, in_prev, in_c));
     if (use_pre) {
         VkImageCopy c = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {u.w, u.h, 1}};   // the snapshot's size, checked equal to the chain's (e) above: the crop is larger when the chain is fitted
         vk.vkCmdCopyImage(cb, u.pre, VK_IMAGE_LAYOUT_GENERAL, in_c, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
@@ -604,19 +682,31 @@ static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t 
     int pa = (int)((count + 1) & 1), pc_ = (int)(count & 1), force = count >= 1 && F.in_pre[pa] != use_pre, dch = count >= 1 && F.in_mv[pa] != u.has_mv;
     F.in_pre[pc_] = use_pre; F.in_mv[pc_] = u.has_mv;
     vka_crumb_present(cb, CRP_STAGE, "frame generation input");
-    if (warm) lsfg_chain_shared(F.chain, cb, count);
-    vka_fgt_fg_mark(cb, k, 2);   // after the shared passes
-    if (ng) lsfg_chain_generate(F.chain, cb, count, ng, in_order);
+    if (Z.enabled && ng) {
+        vka_barrier(cb);
+        unsigned cur = (unsigned)(count & 1), prev = cur ^ 1;
+        VkImage images[2 + LSFG_MAX_GENERATIONS] = {Z.input[prev]->img, in_c};
+        VkImageView views[2 + LSFG_MAX_GENERATIONS] = {Z.view[prev], Z.view[cur]};
+        for (size_t i = 0; i < ng; i++) { images[i + 2] = F.out[i]->img; views[i + 2] = F.out_view[i]; }
+        if (!zero_draw(cb, k, count + 1, images, views, (unsigned)ng)) { unavailable("%s", "ZeroFG interpolation failed"); ng = 0; }
+    } else if (hex) {
+        vka_barrier(cb);
+        lsfg_hex_input(cb, in_c);
+    } else if (!Z.enabled) {
+        if (warm) lsfg_chain_shared(F.chain, cb, count);
+        vka_fgt_fg_mark(cb, k, 2);   // after the shared passes
+        if (ng) lsfg_chain_generate(F.chain, cb, count, ng, in_order);
+    }
     vka_crumb_present(cb, CRP_STAGE, "frame generation passes");
     if (timed) T.write(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, T.qp, 2 * k + 1);
     vka_barrier(cb);   // the outputs for the presents after this
     // C's UI layer over the generated frames, and frame C again across a scene cut (DM_FG_CUT=repeat) or a change between pre-UI and post-UI input. Off: nothing recorded.
     // Failed for the UI layer or a repeat: the generated frames are not shown (vka_fgpost.h; the chain's work is recorded, its outputs are not presented)
-    if (fgpost_needs_post(ng, use_pre, cutg, force)) {
-        int ok = vka_fgui_post(cb, k, lsfg_chain_input(F.chain, count + 1), lsfg_chain_input(F.chain, count), F.out_view, ng, e.width, e.height, &u, use_pre, force, dch, count);
+    if (!Z.enabled && !hex && fgpost_needs_post(ng, use_pre, cutg, force)) {
+        int ok = vka_fgui_post(cb, k, in_prev, in_c, F.out_view, ng, e.width, e.height, &u, use_pre, force, dch, count);
         if (!fgpost_keep(ng, use_pre, cutg, force, ok)) { ng = 0; pace_issued(0); }   // (as a still picture: the pacer counts nothing generated)
     }
-    if (warm && F.probe_buf) {   // the still-picture check's probe, behind the barrier above (the shared passes wrote it)
+    if (!Z.enabled && !hex && warm && F.probe_buf) {   // the still-picture check's probe, behind the barrier above (the shared passes wrote it)
         VkExtent2D pe; VkImage pimg = lsfg_chain_probe(F.chain, &pe);
         VkBufferImageCopy pc = {(VkDeviceSize)k * F.probe_stride, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {pe.width, pe.height, 1}};
         vk.vkCmdCopyImageToBuffer(cb, pimg, VK_IMAGE_LAYOUT_GENERAL, F.probe_buf, 1, &pc);
@@ -644,12 +734,36 @@ static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t 
     pthread_mutex_lock(&V.qmu);
     if (fence > V.tl_queued) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VRED("frame generation waited for fence %llu, %llu is the last handed to the queue: waits for that", (unsigned long long)fence, (unsigned long long)V.tl_queued); fence = V.tl_queued; }
     VkResult r = vka_hung() ? VK_ERROR_DEVICE_LOST : vk.vkQueueSubmit(V.q, 1, &si, F.fr[k].fence); pthread_mutex_unlock(&V.qmu);
+    if (hex && !r) {
+        VkResult w;
+        do { w = vk.vkWaitForFences(V.dev, 1, &F.fr[k].fence, VK_TRUE, 100000000ull); }
+        while (w == VK_TIMEOUT && !vka_hung());
+        if (w != VK_SUCCESS || !lsfg_hex_run(ng != 0)) ng = 0;
+        else {
+            vk.vkResetCommandBuffer(cb, 0);
+            vk.vkBeginCommandBuffer(cb, &bi);
+            lsfg_hex_output(cb, F.out[0]->img);
+            vka_barrier(cb);
+            vk.vkEndCommandBuffer(cb);
+            VkSubmitInfo upload = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb};
+            vk.vkResetFences(V.dev, 1, &F.fr[k].fence);
+            pthread_mutex_lock(&V.qmu);
+            r = vk.vkQueueSubmit(V.q, 1, &upload, F.fr[k].fence);
+            pthread_mutex_unlock(&V.qmu);
+        }
+    }
     if (r) { vk.vkDestroyFence(V.dev, F.fr[k].fence, NULL); VkFenceCreateInfo sfi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT}; vk.vkCreateFence(V.dev, &sfi, NULL, &F.fr[k].fence); vka_fgui_ndsr_unsent(k); vka_fgui_unpin(k); }   // (reset and never submitted: the slot's next wait would not end; nothing reads its snapshots)
     F.fr[k].held = im;   // the window texture stays alive until this submission is done
     if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("frame generation submission %d", r); ng = 0; F.fr[k].timed = 0; F.fr[k].probed = 0; }
     { static int last, left; int d = VKA_ENV("DM_LSFG_DUMP", 0);   // (see fg_dump)
       if (d != last) { last = d; left = d > 0 ? d : 0; }
       if (left > 0 && ng) { left--; fg_dump(k, count, ng); } }
+    if (Z.enabled && (r || F.state < 0)) {
+        *out_period = 0;
+        if (r) unavailable("%s", "ZeroFG submission failed");
+        vka_fps_fg(-1, 1);
+        return 0;
+    }
     for (size_t g = 0; g < ng; g++) gen[g] = F.out[g];
     double interval = pace_interval() > 0 ? pace_interval() : period;
     if (interval < period) interval = period;
@@ -671,7 +785,11 @@ static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t 
         was_fb = fb; snprintf(last_idle, sizeof last_idle, "%s", idle);
         // The status line (the in-game panel) and the overlay (Overlay.java looks for "not generating (display at "): the cap leaves no generated frame at this refresh
         char why[96]; snprintf(why, sizeof why, "not generating (display at %.0f Hz): no refresh left for a generated frame", rns ? 1e9 / (double)rns : 0.0);
-        { char b[340]; snprintf(b, sizeof b, "%s%s%s", fb ? fbt : "", fb ? "using LSFG, " : "", st2 == 1 ? "generating" : still ? "on, the picture is still: nothing to generate" : capped ? why : idle); reason("%s", b); }
+        char active[64];
+        if (Z.enabled) snprintf(active, sizeof active, "ZeroFG%s", Z.paced ? " + ZeroPacer" : "");
+        else if (hud_hold) snprintf(active, sizeof active, "NPU + BacterIA (%d%%)", flow);
+        else snprintf(active, sizeof active, "generating on %s (%d%%)", hex ? "NPU" : "GPU", flow);
+        { char b[340]; snprintf(b, sizeof b, "%s%s%s", fb && !Z.enabled ? fbt : "", fb && !Z.enabled ? "using LSFG, " : "", st2 == 1 ? active : still ? "on, the picture is still: nothing to generate" : capped ? why : idle); reason("%s", b); }
         { static double last; if (st2 == 2 && still && tnow - last >= 10.0) { last = tnow; VLOG("frame generation: the picture is still (%u identical game frames): not generating until it changes (at most a line in 10 s)", F.still + 1); } }
         static int ncap; if (st2 == 2 && capped && ncap++ < 4) VLOG("frame generation: not generating, the display runs at %.0f Hz: no refresh left for a generated frame (game frame period %.1f ms, measured %.1f ms)",
                                                       rns ? 1e9 / (double)rns : 0.0, period * 1e3, pace_interval() * 1e3);
@@ -681,7 +799,7 @@ static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t 
     vka_fps_fg(st2, (int)ng + 1);
     return (int)ng;
 }
-static void lsfg_release(void) { if (F.chain) teardown(); }   // (the other engine picked)
+static void lsfg_release(void) { if (F.chain || Z.input[0]) teardown(); }   // (the other engine picked)
 static int lsfg_failed(void) { return F.state < 0; }
 #else
 static void lsfg_unpin_done(void) {}
@@ -924,7 +1042,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     }
     // DM_FG_ENGINE=mv (or Native FG on a game with the fg_mv row): our own motion-vector generator (vka_fgmv.c) in LSFG's place, without the DLL; its self-test failing
     // keeps LSFG where the build has LSFG (without it: "not in this build" below, frame generation off). The other engine's slots are drained first
-    int mv = vka_fgmv_engine();
+    int mv = atomic_load(&g_zero) <= 0 && vka_fgmv_engine();
     vka_fgmv_replay_poll();
     if (mv) { lsfg_release(); return mv_frame(serial, crop, period, fence, format, gen, hold, out_period, game_t, acquire_wait, game_wait); }
     mv_release(); vka_fgmv_teardown();

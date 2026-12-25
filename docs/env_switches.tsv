@@ -1,4 +1,3 @@
-name	class	meaning
 DMSH_VK_ABSENT_FILE	path	a file of shader keys (one a line) the dump lacks, which `vk_android_build.py`'s vertex/pixel pair expansion leaves out (`vk_android_delta.py` `package_keys`); `pack_android.py` and the Android app write it
 DMSH_VK_BATCH	switch	`=<n>` shaders per translator call in `vk_android_build.py` (default 64)
 DMSH_VK_DELTA_FROM	path	older Android shader libraries a delta update of `vk_android_build.py` may keep entries of (paths separated by `:`; each a `dmsh_vk.lib`, a `v-<V>` folder or a folder of them; default the output's other `v-<V>` folders; the app passes the pack's `shaders/`)
@@ -96,6 +95,10 @@ DM_ENTITLEMENTS	path	`=<plist>` gives a prepared Xcode project another entitleme
 DM_ENV_FILE	path	`=<file>` makes `build_ipa.sh` bake its `KEY=VALUE` lines into the app as `dm/env.txt`, applied at boot; `Documents/env.txt` overrides them
 DM_ENV_FILE_KEYS	switch	Set by the iOS app and the Mac launcher at launch to the space-separated names an env file set; the settings screen keeps those values and shows them greyed out
 DM_ENV_LAUNCH_KEYS	switch	Set at launch by the Mac launcher (the launcher settings already in the environment) and the iOS app (every DM_* variable already in it) to the space-separated names; the settings screen keeps those values and shows them greyed out
+DM_ER_FOLIAGE	switch	`1` permutes ELDEN RING foliage dithering samples per 2x2 cell on Adreno Turnip to break up vertical columns (`vka_er_foliage.h`)
+DM_ER_HAZE	switch	`1` applies a soft density limit to ELDEN RING fog composite shader `0xf985710a48af7e9e` (`vka_er_haze.h`)
+DM_ER_OCEAN	switch	`1` neutralizes ELDEN RING forward ocean surface clip plane on domain shader `0x1f71b2416f8ef09a`
+DM_ER_SHADER_MATH	switch	`1` enables ELDEN RING SPIR-V stride and uniform vec4 component simplifications (`vka_er_stride.h`, `vka_er_spv.h`)
 DM_EXEC_OUT	path	File `oe::ExecuteProgram` and `RequestToRelaunchApplication` record the next program in (4 bytes of index, then the launch parameters) before the program ends (`hle_oe.c`); the Android launcher sets it for every game and starts that program (`ProgramSwitch.java`)
 DM_FASTBOOT	switch	`1` (test runs) sets the game profile's `fastboot_env` switches that are not set already: for Donkey Kong Bananza, A every 12 presented frames from the first one, `DM_MARK_DRAWS=3000` and `DM_MARK_KEYS_STOP=1`, so a run reaches the first level as fast as the game allows and logs when (android/TESTING.md, Fast test runs)
 DM_FD_LOG	diagnostic	`=<seconds>` logs, every that many seconds, the number and kinds of file descriptors the process has open
@@ -208,13 +211,16 @@ DM_LONGFRAME	diagnostic	`0` turns off the long-frame log (on by default), a line
 DM_LONGFRAME_THREADS	diagnostic	`=<ms>` (Android, 250; `0` off, restart): a sampler thread reads every thread's run time that often, and a `[longframe]` line of a frame of 100 ms or more names the 3 busiest threads since the frame began
 DM_LSFG	switch	`1` / `0` (Android, live, default 0) Lossless Scaling frame generation on or off; the launcher sets it from its Frame generation setting, `env.txt` overrides it; needs `DM_LSFG_DLL`
 DM_LSFG_AUTOFLOW	switch	`=<pct>` (Android, live, default 25; `0` off) frame generation lowers its flow resolution a step of 25 points (not under 25 %) when its measured GPU time takes more than this share of the game's frame interval for 2 s, and raises it back (never above the setting) when a step up stays under 0.8 of it for 10 s; each step makes the chain again (log `flow A% -> B% (autoflow ...)`)
+DM_LSFG_BACTERIA	switch	`1` enables BacterIA HUD protection when running LSFG on the Snapdragon Hexagon NPU (`lsfg_hex.c`)
 DM_LSFG_CAP_HOLD	switch	`=<ms>` (Android, live, default 3000; `0` none) how long a new verdict of frame generation's refresh cap (generated frames that fit in the game's frame on the panel) must hold before it is taken; a lower one after a third of it. Without it the verdict flipped with the game's rate (generating slows a game whose speed follows its rate)
 DM_LSFG_DLL	path	`=<file>` (Android, restart) the `Lossless.dll` frame generation loads its shaders from; the launcher sets it to its private copy; unset: frame generation is unavailable
+DM_LSFG_DSP_DIR	path	Directory holding `libthorflow_skel.so` and cached parameter blobs for Snapdragon Hexagon NPU LSFG (`lsfg_hex.c`)
 DM_LSFG_DUMP	switch	`=<n>` (live; set another value to dump again) the next n game frames that generate write the frame generation chain's images (inputs, flow input, motion fields) and their generated frames as PNGs into the DM_CTL folder, `lsfg-<count>-<name>.png`; each dump holds the present (diagnostic)
 DM_LSFG_FIT	switch	`0` (Android, live, default 1) frame generation's chain keeps the size of the game's picture (the window texture's crop) when the screen shows it smaller; by default a picture shown smaller on both sides goes into the chain at the size it is shown at, and the generated frames have that size (`vka_framegen.c`, `vka_present_picture_size`)
 DM_LSFG_FLOW	switch	`=<pct>` (Android, live, default 75) frame generation's motion estimation resolution in % (25-100; `0` auto, the game's own resolution); the launcher sets it
 DM_LSFG_GEN_PREWAIT	switch	`0` / `1` (Android, live, default 1) use the game frame's timeline fence when presenting generated frames; 0 presents them without the fence (diagnostic)
 DM_LSFG_GPUTIME	diagnostic	`0` (Android, live, default 1) no GPU timestamps around frame generation; with them, every 600 game frames that generate the log gets `frame generation: GPU <ms> a game frame on average`, the longest, the generated frames a game frame and the pass order (`DM_LSFG_SCHED`)
+DM_LSFG_HEXAGON	switch	`1` allows LSFG 2x fixed-rate performance offload to Snapdragon Hexagon HVX DSP when `DM_LSFG_DSP_DIR` is set (`lsfg_hex.c`)
 DM_LSFG_MIN_FPS	player	`=<fps>` (Android, live, default 30; 0 = none) for a game whose speed follows its measured frame rate (`fps_decouple`), frame generation only runs while the game itself stays at this frame rate or more; a game under it on its own (its rate without generated frames) generates while it keeps three quarters of that rate (lsfg_pacer.c lsfg_pacer_floor)
 DM_LSFG_MULT	switch	`=<n>` (Android, live, default 2) frame generation's frames per game frame, 2 to 4; the launcher sets it (also with Native FG, for its LSFG fallback); the motion-vector engine always makes one (2x)
 DM_LSFG_PACE_GAME	diagnostic	`0` (Android, live, on) frame generation as before: the game's frame interval measured on the present thread, and a game frame's images timed on the image before with no bound. On: the interval comes from the frames' own times (their last submission handed to the queue) and a frame's first image is timed at most one hold from now, so a present backlog cannot keep itself up (the latency grew and the game slowed)
@@ -1036,3 +1042,6 @@ DM_XV_FILE	path	File where the attachment validity ledger keeps the keys it disa
 DM_YAZ0_NATIVE	diagnostic	`0` runs the Python Yaz0 decoder for verification. The on-device packer uses the bundled C decoder by default.
 DM_YIELD_BACKOFF	switch	`0` turns off the yield back-off; `=<cap µs>[:<start µs>]` sets its sleep cap and the run of yields after which it starts (default 250:2000); invalid values use the full default
 DM_ZBIC_LIB	path	`=<library>` the ZBIC decoder libzbicdec (`dm/third_party/zstd-zbic`) that `dm/tools/nso.py` loads through ctypes for the segments of system 22.0.0+ modules, in place of `libzbicdec.so` on Android and of the zbic package elsewhere; one that does not load is an Error (the tests set it to a build of their own)
+DM_ZEROFG	switch	`1` selects the built-in open-source ZeroFG 1.3.0 Vulkan 1.3 frame generator without requiring `Lossless.dll` (`lsfg/zero.cpp`)
+DM_ZEROPACER	switch	`1` enables ZeroPacer display-timing scheduling with ZeroFG (`lsfg/zero.cpp`, default 1)
+name	class	meaning
