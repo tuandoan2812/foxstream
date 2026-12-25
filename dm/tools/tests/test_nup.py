@@ -658,7 +658,7 @@ public final class BuildConfig {
             # Register the synthetic update so the normal Prepare path checks its NPDM.
             build = module(b'main%d' % VER)[0x40:0x50].hex()
             (t / 'BuildConfig.java').write_text(self.STUB.replace('main=aa', 'main=' + build))
-            subprocess.run(['javac', '-d', str(t / 'classes')] + [str(src / f'{c}.java') for c in ('Nup', 'Nsp', 'Nx', 'Zstd', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Profile', 'ShaderLibs', 'PickedPath', 'CopyPlan', 'Words')]
+            subprocess.run(['javac', '-d', str(t / 'classes')] + [str(src / f'{c}.java') for c in ('Nup', 'Nsp', 'Nx', 'Zstd', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'NspDirect', 'Profile', 'ShaderLibs', 'PickedPath', 'CopyPlan', 'Words')]
                            + [str(REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/NupJvmTest.java'), str(t / 'BuildConfig.java')], check=True, capture_output=True, text=True)
             (t / 'run').mkdir()
             # -Dnx.test.python: nup_pack.py --raw runs in this Python (Windows has no python3 command)

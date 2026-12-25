@@ -424,10 +424,20 @@ KIND_TBUF_UBO = getattr(abi, 'KIND_TBUF_UBO', 'tbuf_ubo')
 KIND_IMG_POOL = getattr(abi, 'KIND_IMG_POOL', 'img_pool')
 KIND_TBUF_POOL = getattr(abi, 'KIND_TBUF_POOL', 'tbuf_pool')
 KIND_TBUF_U32_POOL = getattr(abi, 'KIND_TBUF_U32_POOL', 'tbuf_u32_pool')
+KIND_UTBUF_F32_POOL = getattr(abi, 'KIND_UTBUF_F32_POOL', 'utbuf_f32_pool')
+KIND_UTBUF_U32_POOL = getattr(abi, 'KIND_UTBUF_U32_POOL', 'utbuf_u32_pool')
+KIND_UTBUF_S32_POOL = getattr(abi, 'KIND_UTBUF_S32_POOL', 'utbuf_s32_pool')
+KIND_TBUF_KIND_POOL = getattr(abi, 'KIND_TBUF_KIND_POOL', 'tbuf_kind_pool')
 KIND[KIND_TBUF_UBO] = 'TBUF_UBO'
 KIND[KIND_IMG_POOL] = 'IMG_POOL'
 KIND[KIND_TBUF_POOL] = 'TBUF_POOL'
 KIND[KIND_TBUF_U32_POOL] = 'TBUF_U32_POOL'
+KIND[KIND_UTBUF_F32_POOL] = 'UTBUF_F32_POOL'
+KIND[KIND_UTBUF_U32_POOL] = 'UTBUF_U32_POOL'
+KIND[KIND_UTBUF_S32_POOL] = 'UTBUF_S32_POOL'
+KIND[KIND_TBUF_KIND_POOL] = 'TBUF_KIND_POOL'
+POOL_KINDS = (abi.KIND_TEX_POOL, abi.KIND_SAMP_POOL, KIND_IMG_POOL, KIND_TBUF_POOL, KIND_TBUF_U32_POOL,
+              KIND_UTBUF_F32_POOL, KIND_UTBUF_U32_POOL, KIND_UTBUF_S32_POOL, KIND_TBUF_KIND_POOL)
 KIND_NUM = {k: VK['KIND_' + v] for k, v in KIND.items()}
 SLOT_KINDS = {abi.KIND_CBUF, abi.KIND_SAMP, abi.KIND_SAMP_TEX, abi.KIND_TEX, abi.KIND_IMG, abi.KIND_TBUF, abi.KIND_SBUF, abi.KIND_UBO_PTR, abi.KIND_SBUF_UBO, abi.KIND_TEX_UBO, abi.KIND_SAMP_UBO, abi.KIND_SAMP_ID,
               abi.KIND_IMG_UBO, KIND_TBUF_UBO}
@@ -531,7 +541,7 @@ def pool_textures(stage, binds, res, m):
     → (the binding records, classified again when textures moved, the number moved)"""
     moved, tried = 0, set()
     while True:
-        over = sum(1 for e in binds if e['kind'] not in (abi.KIND_TEX_POOL, abi.KIND_SAMP_POOL, KIND_IMG_POOL, KIND_TBUF_POOL, KIND_TBUF_U32_POOL)) - VK['STAGE_BINDINGS']
+        over = sum(1 for e in binds if e['kind'] not in POOL_KINDS) - VK['STAGE_BINDINGS']
         if over <= 0: return binds, moved
         blocks = {e['reg'] for e in binds if e['kind'] == abi.KIND_CBUF}
         def new_blocks(e):   # the uniform blocks reading its handle would add (a texture's slot need not be a block the shader reads)
@@ -553,6 +563,8 @@ def classify(stage, r, res, m):
     e = {'name': nm, 'desc': desc, 'count': r['count'], 'reg': None, 'off': 0, 'skind': None, 'sreg': None, 'soff': None, 'flags': 0, 'dim': r['dim'], 'id': r['id'], 'tbind': r['binding']}
     texlike = desc in (spv.VK_COMBINED, spv.VK_SAMPLED_IMAGE, spv.VK_UNIFORM_TEXEL, spv.VK_STORAGE_IMAGE, spv.VK_STORAGE_TEXEL, spv.VK_SAMPLER)
     if nm == 'support_buffer': e['kind'] = abi.KIND_SUPPORT
+    elif nm == 'dm_tbuf_kind_pool_cb0_40000000' and desc == spv.VK_STORAGE_BUFFER:
+        e['kind'] = KIND_TBUF_KIND_POOL
     elif desc in (spv.VK_UNIFORM_BUFFER,) and re.fullmatch(r'[a-z]+_c(\d+)', nm):
         n = int(re.fullmatch(r'[a-z]+_c(\d+)', nm).group(1))
         if 3 <= n <= 16: e.update(kind=abi.KIND_CBUF, reg=n - 3)
@@ -564,6 +576,9 @@ def classify(stage, r, res, m):
         elif desc == spv.VK_SAMPLED_IMAGE: e['kind'] = abi.KIND_TEX_POOL
         elif desc == spv.VK_STORAGE_IMAGE: e['kind'] = KIND_IMG_POOL
         elif desc == spv.VK_STORAGE_TEXEL: e['kind'] = KIND_TBUF_U32_POOL if (r['dim'] and r['dim'].get('type')) else KIND_TBUF_POOL
+        elif desc == spv.VK_UNIFORM_TEXEL:
+            it = r['dim'].get('type') if r['dim'] else None
+            e['kind'] = KIND_UTBUF_S32_POOL if (it and it[1]) else KIND_UTBUF_U32_POOL if it else KIND_UTBUF_F32_POOL
         else: e['kind'] = abi.KIND_UNKNOWN   # a pool of combined images: not in the ABI
     elif texlike and NS['decode_ubo_tex'](nm):
         ut, us = NS['decode_ubo_tex'](nm)
@@ -629,13 +644,17 @@ def place(stage, binds, m):
     """Set and binding of each record in the Vulkan ABI, written into the module"""
     base = BIND_RANGE[stage] * VK['STAGE_BINDINGS']; n = 0
     for e in sorted(binds, key=lambda e: e['tbind']):
-        if e['kind'] in (abi.KIND_TEX_POOL, abi.KIND_SAMP_POOL, KIND_IMG_POOL, KIND_TBUF_POOL, KIND_TBUF_U32_POOL):
+        if e['kind'] in POOL_KINDS:
             e['set'] = VK['SET_POOL']
             if e['kind'] == abi.KIND_TEX_POOL: e['binding'], e['count'] = VK['POOL_TEX_BINDING'], VK['POOL_TEX_COUNT']
             elif e['kind'] == abi.KIND_SAMP_POOL: e['binding'], e['count'] = VK['POOL_SAMP_BINDING'], VK['POOL_SAMP_COUNT']
             elif e['kind'] == KIND_IMG_POOL: e['binding'], e['count'] = VK['POOL_IMG_BINDING'], VK['POOL_IMG_COUNT']
             elif e['kind'] == KIND_TBUF_POOL: e['binding'], e['count'] = VK['POOL_TBUF_BINDING'], VK['POOL_TBUF_COUNT']
-            else: e['binding'], e['count'] = VK['POOL_TBUF_U32_BINDING'], VK['POOL_TBUF_U32_COUNT']
+            elif e['kind'] == KIND_TBUF_U32_POOL: e['binding'], e['count'] = VK['POOL_TBUF_U32_BINDING'], VK['POOL_TBUF_U32_COUNT']
+            elif e['kind'] == KIND_UTBUF_F32_POOL: e['binding'], e['count'] = VK['POOL_UTBUF_F32_BINDING'], VK['POOL_UTBUF_F32_COUNT']
+            elif e['kind'] == KIND_UTBUF_U32_POOL: e['binding'], e['count'] = VK['POOL_UTBUF_U32_BINDING'], VK['POOL_UTBUF_U32_COUNT']
+            elif e['kind'] == KIND_UTBUF_S32_POOL: e['binding'], e['count'] = VK['POOL_UTBUF_S32_BINDING'], VK['POOL_UTBUF_S32_COUNT']
+            else: e['binding'], e['count'] = VK['POOL_TBUF_KIND_BINDING'], 1
         else:
             if n >= VK['STAGE_BINDINGS']: raise ValueError(f'more than {VK["STAGE_BINDINGS"]} bindings in one stage')
             e['set'], e['binding'] = VK['SET_DRAW'], base + n; n += 1
@@ -772,6 +791,10 @@ def finish(key, w, job, c1):
     binds = [classify(stage, r, res, m) for r in m.resources()]
     storage_slots(stage, binds, res)
     binds, tex_pool = pool_textures(stage, binds, res, m)   # past the stage's binding range: single uniform-buffer textures read through the pools
+    tex_pool_2d = {e['id'] for e in binds if e['kind'] == abi.KIND_TEX_POOL and e['dim'] and e['dim']['dim'] == 1 and not e['dim']['array'] and not e['dim']['ms']}
+    if tex_pool_2d and spv.pool_row_fetch_buffers(m, tex_pool_2d):
+        binds = [classify(stage, r, res, m) for r in m.resources()]
+        storage_slots(stage, binds, res)
     try: place(stage, binds, m)
     except ValueError as e: return 'reflection failed', str(e)[:160], None
     img_pools = {e['id'] for e in binds if e['kind'] == KIND_IMG_POOL}

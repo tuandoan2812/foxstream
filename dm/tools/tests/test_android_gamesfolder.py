@@ -19,7 +19,7 @@ import nsp_extract  # noqa: E402
 
 SRC = REPO / 'android/app/src/main/java/dev/nxnative/android'
 TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/GamesFolderJvmTest.java'
-CLASSES = ('GamesFolder', 'MetaKeep', 'PackFind', 'Nup', 'Nsp', 'Nx', 'Zstd', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Profile', 'ShaderLibs', 'PickedPath',
+CLASSES = ('GamesFolder', 'MetaKeep', 'PackFind', 'Nup', 'Nsp', 'Nx', 'Zstd', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'NspDirect', 'Profile', 'ShaderLibs', 'PickedPath',
            'CopyPlan', 'Words')
 
 

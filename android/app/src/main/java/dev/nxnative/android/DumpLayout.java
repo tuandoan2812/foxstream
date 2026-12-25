@@ -92,6 +92,14 @@ final class DumpLayout {
                 for (long v : versions(dump))
                     out.add(v == 0 ? new Item("base", "Base game", supported.contains(0L) ? "a build this app supports" : null)
                             : new Item("update", "Update " + versionLabel(prof, v), "version " + v + (supported.contains(v) ? ", a build this app supports" : "")));
+                if (NspDirect.isDirect(dump)) {
+                    NspDirect.Manifest dm = NspDirect.read(dump);
+                    List<File> miss = dm.missingRequired();
+                    if (!miss.isEmpty()) out.add(new Item("problem", "Missing NSP/XCI file", miss.get(0).getName()));
+                    for (NspDirect.Aoc a : dm.aoc.values()) {
+                        out.add(new Item("dlc", "DLC " + a.titleId, a.file.isFile() ? a.file.getName() : "missing: " + a.file.getName()));
+                    }
+                }
                 File[] dlc = new File(dump, "dlc").listFiles(File::isDirectory);
                 if (dlc != null) {
                     java.util.Arrays.sort(dlc);
@@ -277,6 +285,9 @@ final class DumpLayout {
     static String path(File dump, long v, String sub) {
         if (Nup.isNup(dump)) { String sel = fileSelector(dump, v, sub); return Nup.spec(Nup.holder(dump, sel), sel, sub); }
         boolean romfs = sub.equals("romfs") || sub.startsWith("romfs/");
+        if (romfs && NspDirect.isDirect(dump)) {
+            return sub.equals("romfs") ? NspDirect.pythonRomfsPath(dump) : NspDirect.pythonRomfsPath(dump) + "/" + sub.substring(6);
+        }
         File own = dir(dump, v), base = dir(dump, 0);
         if (v != 0 && own.isDirectory() && !has(own, romfs, sub) && has(base, romfs, sub)) return new File(base, sub).getPath();   // a version the dump does not have: its own path (missing)
         return new File(own, sub).getPath();
@@ -332,6 +343,7 @@ final class DumpLayout {
                 Nup.Pkg p = n.find(sel);
                 return p != null && hasRomfs(n, p);
             }
+            if (NspDirect.isDirect(dump)) return NspDirect.filesExist(dump);
             return nonEmpty(new File(path(dump, v, "romfs")));
         } catch (IOException e) {
             return false;

@@ -350,6 +350,7 @@ static int init_once(void) {
     V.bda = f12.bufferDeviceAddress; V.uab = f12.descriptorBindingSampledImageUpdateAfterBind && f12.descriptorBindingPartiallyBound && f12.runtimeDescriptorArray;
     V.uab_img = V.uab && f12.descriptorBindingStorageImageUpdateAfterBind;
     V.uab_tbuf = V.uab && f12.descriptorBindingStorageTexelBufferUpdateAfterBind;
+    V.uab_utbuf = V.uab && f12.descriptorBindingUniformTexelBufferUpdateAfterBind && f12.shaderUniformTexelBufferArrayNonUniformIndexing;
     V.sampled_nonuniform = f12.shaderSampledImageArrayNonUniformIndexing;
     V.placed = placed && fmp.memoryMapPlaced; V.placed_range = placed && fmp.memoryMapRangePlaced; V.unmap_reserve = placed && fmp.memoryUnmapReserve;
     float prio = 1.f;

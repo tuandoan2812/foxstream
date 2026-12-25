@@ -70,6 +70,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        File foxKeys = FoxImporter.keysFile(this);
+        if (foxKeys.isFile()) NspDirect.setKeysPath(foxKeys.getAbsolutePath());
         if (saved != null) pipelineGame = saved.getString("pipeline_game");
         if (saved != null) settingsPage = saved.getBoolean("settings");
         if (saved != null && saved.getString("settings_open") != null) settingsOpen = Section.valueOf(saved.getString("settings_open"));

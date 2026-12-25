@@ -62,6 +62,13 @@
 #define DMSH_VK_POOL_TBUF_COUNT 0x10000
 #define DMSH_VK_POOL_TBUF_U32_BINDING 4
 #define DMSH_VK_POOL_TBUF_U32_COUNT 0x10000
+#define DMSH_VK_POOL_UTBUF_F32_BINDING 5
+#define DMSH_VK_POOL_UTBUF_F32_COUNT 0x10000
+#define DMSH_VK_POOL_UTBUF_U32_BINDING 6
+#define DMSH_VK_POOL_UTBUF_U32_COUNT 0x10000
+#define DMSH_VK_POOL_UTBUF_S32_BINDING 7
+#define DMSH_VK_POOL_UTBUF_S32_COUNT 0x10000
+#define DMSH_VK_POOL_TBUF_KIND_BINDING 8
 
 // Binding kinds as numbers: the same kinds as dmsh_abi.h's DMSH_KIND_* strings (the comment names each); what fills them is the same as on Metal
 #define DMSH_VK_KIND_CBUF 1              // cbuf: uniform slot reg (c[3 + reg]), UNIFORM_BUFFER at the bound address and size
@@ -92,6 +99,10 @@
 #define DMSH_VK_KIND_IMG_POOL 25         // img_pool: set 1 binding 2 (storage image pool by NVN texture ID)
 #define DMSH_VK_KIND_TBUF_POOL 26        // tbuf_pool: set 1 binding 3 (float / native storage texel buffer pool by NVN texture ID)
 #define DMSH_VK_KIND_TBUF_U32_POOL 27    // tbuf_u32_pool: set 1 binding 4 (integer / atomic storage texel buffer pool by NVN texture ID)
+#define DMSH_VK_KIND_UTBUF_F32_POOL 28   // utbuf_f32_pool: set 1 binding 5 (float/norm uniform texel buffer pool by NVN texture ID)
+#define DMSH_VK_KIND_UTBUF_U32_POOL 29   // utbuf_u32_pool: set 1 binding 6 (uint uniform texel buffer pool by NVN texture ID)
+#define DMSH_VK_KIND_UTBUF_S32_POOL 30   // utbuf_s32_pool: set 1 binding 7 (sint uniform texel buffer pool by NVN texture ID)
+#define DMSH_VK_KIND_TBUF_KIND_POOL 31   // tbuf_kind_pool: set 1 binding 8 (storage buffer uint32_t kind[65536]: 0=2D, 1=f32, 2=u32, 3=s32)
 #define DMSH_VK_KIND_UNKNOWN 255         // ?: not placed; the replay refuses the shader
 
 // Binding record flags

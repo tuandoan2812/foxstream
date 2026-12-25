@@ -121,6 +121,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        File foxKeys = FoxImporter.keysFile(this);
+        if (foxKeys.isFile()) NspDirect.setKeysPath(foxKeys.getAbsolutePath());
         fitOrientation();
         // The game stays behind the lock screen: shown over it, after the lid closed it was drawn over the lock screen, which then had no way to the PIN prompt
         // (found in Peanuts Native). Only a start that asks for it (--ez show_when_locked true, which MainActivity passes on) shows over it, for test runs on a phone that locks
@@ -1231,6 +1233,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                     "HOME=" + files, "TMPDIR=" + getCacheDir(), "DM_BUILD_COMMIT=" + BuildConfig.NX_COMMIT,
                     "DM_CTL=" + new File(files, "ctl.txt"), "NX_EXIT_RECORD=" + ExitWatch.record(this)));   // live control lines (android/TESTING.md "Live control", android/tools/nxctl.sh); DM_CTL= in env.txt turns it off
             if (control != null) env.add("DM_CONTROL_NACP=" + control);
+            File foxKeys = FoxImporter.keysFile(this);
+            if (foxKeys.isFile()) env.add("DM_NX_KEYS=" + foxKeys.getAbsolutePath());
             programEnv(id, program, env);   // DM_EXEC_OUT for every game (oe::ExecuteProgram, RequestToRelaunchApplication: ProgramSwitch), and the program this start is
             layerRoot = prepared.directory;
             runLayer = prepared.enabled;
@@ -1396,7 +1400,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             runIntent = new Intent(getIntent());
             if ("java".equals(testCrash)) { Native.note("[RED] DM_TEST_CRASH=java: an exception on the main thread in 10 s"); ExitWatch.testCrash(ui); }   // =native: nxlaunch.c
             if (readinessLine != null) Native.note(readinessLine + (triedAnyway ? "; the player chose Try anyway" : ""));   // the readiness check (readinessHold)
-            Native.note("[nxlaunch] game: " + game + (nupFd >= 0 ? " (" + Nup.word(game) + " used where it is, descriptor " + nupFd + ")" : Nup.isNup(game) ? " (" + Nup.word(game) + ")" : " (folder)") + ", DM_ROMFS " + romfs
+            Native.note("[nxlaunch] game: " + game + (NspDirect.isDirect(game) ? " (direct NSP/XCI)" : nupFd >= 0 ? " (" + Nup.word(game) + " used where it is, descriptor " + nupFd + ")" : Nup.isNup(game) ? " (" + Nup.word(game) + ")" : " (folder)") + ", DM_ROMFS " + romfs
                     + ", pack " + packDir);
             Native.note("[nxlaunch] save: " + save + " (" + saveHow + ")" + (saveNote != null ? "; " + saveNote : ""));
             if (cheatNote != null) Native.note(cheatNote);

@@ -80,10 +80,10 @@ static void queue_retire_view_locked(VkBufferView v) {
     }
     g_pview[g_npview++] = v;
 }
-// Safe 1-element zero buffer + views for clearing dead/unplaced set-1 tbuf_pool / tbuf_u32_pool slots
-static VkBuffer g_null_buf; static VkDeviceMemory g_null_mem; static VkBufferView g_null_bv[2];
-VkBufferView vka_tbuf_null_view(int u32) {
-    int idx = u32 ? 1 : 0;
+// Safe 1-element zero buffer + views for clearing dead/unplaced set-1 tbuf / utbuf slots (cls: 0 f32, 1 u32, 2 s32)
+static VkBuffer g_null_buf; static VkDeviceMemory g_null_mem; static VkBufferView g_null_bv[3];
+VkBufferView vka_tbuf_null_view(int cls) {
+    int idx = cls == 2 ? 2 : cls ? 1 : 0;
     pthread_mutex_lock(&g_mu);
     if (!g_null_bv[idx] && V.dev) {
         if (!g_null_buf) {
@@ -105,7 +105,7 @@ VkBufferView vka_tbuf_null_view(int u32) {
             }
         }
         if (g_null_buf) {
-            VkFormat fmt = idx ? VK_FORMAT_R32_UINT : VK_FORMAT_R32_SFLOAT;
+            VkFormat fmt = idx == 2 ? VK_FORMAT_R32_SINT : idx == 1 ? VK_FORMAT_R32_UINT : VK_FORMAT_R32_SFLOAT;
             VkBufferViewCreateInfo ci = {VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO, .buffer = g_null_buf, .format = fmt, .offset = 0, .range = 4};
             vk.vkCreateBufferView(V.dev, &ci, NULL, &g_null_bv[idx]);
         }
@@ -254,7 +254,7 @@ VkBufferView vka_tbuf_view(int id, int writes, int want, uint64_t shader, int st
     VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, fmt, &fp);   // (only for a view not made yet: a driver call)
     VkFormatFeatureFlags need = writes ? VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT : VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT;
     if (!(fp.bufferFeatures & need)) {
-        static _Atomic int k; if (atomic_fetch_add(&k, 1) < 8)
+        static _Atomic int k; if (writes != 2 && atomic_fetch_add(&k, 1) < 8)
             VRED("buffer texture ID %d: VkFormat %d is not a %s texel buffer format on this device: not bound", id, fmt, writes ? "storage" : "uniform");
         return VK_NULL_HANDLE;
     }
@@ -278,39 +278,15 @@ VkBufferView vka_tbuf_view(int id, int writes, int want, uint64_t shader, int st
     return v;
 }
 
-// ---------- Images of buffer textures ----------
-typedef struct { uint64_t addr, bytes, last, copied_frame; uint32_t elems, w, h; int format, is2d, laid, dirty, pool_id; uint8_t pool_bound; VkImage img; VkDeviceMemory mem; VkImageView v; } timg;
+// ---------- Images of buffer textures (direct set-0 sampled-image bindings only) ----------
+typedef struct { uint64_t addr, bytes, last, copied_frame; uint32_t elems, w, h; int format, is2d, laid, dirty; VkImage img; VkDeviceMemory mem; VkImageView v; } timg;
 static timg *g_i; static int g_icap; static _Atomic int g_ni;
-static _Atomic int g_pool_img_dirty;
-typedef struct { int id; VkImageView v; } evict_ent;
-static evict_ent *g_evict; static int g_nevict, g_cevict;
 static timg *g_pimg; static int g_npimg, g_cpimg;
-int vka_tbuf_pool_2d_enabled(void) { return tbuf_mode() && VKA_ENV("DM_VK_TBUF_POOL_2D", 1); }
 void vka_tbuf_wrote(uint64_t addr, uint64_t n) {
     if (!atomic_load_explicit(&g_ni, memory_order_relaxed)) return;
-    int pd = 0;
     pthread_mutex_lock(&g_mu);
-    for (int i = 0; i < g_ni; i++) if (addr < g_i[i].addr + g_i[i].bytes && g_i[i].addr < addr + n) { g_i[i].dirty = 1; if (g_i[i].pool_bound) pd = 1; }
+    for (int i = 0; i < g_ni; i++) if (addr < g_i[i].addr + g_i[i].bytes && g_i[i].addr < addr + n) g_i[i].dirty = 1;
     pthread_mutex_unlock(&g_mu);
-    if (pd) atomic_store_explicit(&g_pool_img_dirty, 1, memory_order_release);
-}
-void vka_tbuf_wrote_all_pool(void) {
-    if (!atomic_load_explicit(&g_ni, memory_order_relaxed)) return;
-    int pd = 0;
-    pthread_mutex_lock(&g_mu);
-    for (int i = 0; i < g_ni; i++) if (g_i[i].pool_bound) { g_i[i].dirty = 1; pd = 1; }
-    pthread_mutex_unlock(&g_mu);
-    if (pd) atomic_store_explicit(&g_pool_img_dirty, 1, memory_order_release);
-}
-int vka_tbuf_pool_dirty(void) { return atomic_load_explicit(&g_pool_img_dirty, memory_order_acquire); }
-int vka_tbuf_take_evicted(int *ids, VkImageView *views, int max) {
-    pthread_mutex_lock(&g_mu);
-    int n = g_nevict < max ? g_nevict : max;
-    for (int i = 0; i < n; i++) { ids[i] = g_evict[i].id; views[i] = g_evict[i].v; }
-    if (n < g_nevict) memmove(g_evict, g_evict + n, (size_t)(g_nevict - n) * sizeof g_evict[0]);
-    g_nevict -= n;
-    pthread_mutex_unlock(&g_mu);
-    return n;
 }
 static void destroy_img(void *a) {
     timg *x = a;
@@ -320,14 +296,6 @@ static void destroy_img(void *a) {
     free(x);
 }
 static void queue_retire_img_locked(const timg *x) {
-    if (x->pool_bound && x->pool_id > 0 && x->v) {
-        if (g_nevict == g_cevict) {
-            int nc = g_cevict ? g_cevict * 2 : 128;
-            evict_ent *a = realloc(g_evict, (size_t)nc * sizeof *a);
-            if (a) { g_evict = a; g_cevict = nc; }
-        }
-        if (g_nevict < g_cevict) g_evict[g_nevict++] = (evict_ent){x->pool_id, x->v};
-    }
     if (g_npimg == g_cpimg) {
         int nc = g_cpimg ? g_cpimg * 2 : 128;
         timg *a = realloc(g_pimg, (size_t)nc * sizeof *a);
@@ -376,7 +344,7 @@ static timg *img_make(const tb_t *t, int is2d) {   // (g_mu held)
     VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .flags = t->f.vk != t->f.view ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0, .imageType = is2d ? VK_IMAGE_TYPE_2D : VK_IMAGE_TYPE_1D,
                             .format = t->f.vk, .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
                             .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
-    timg x = {t->addr, t->bytes, 0, 0, t->elems, w, h, t->format, is2d, 0, 1, 0, 0, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
+    timg x = {t->addr, t->bytes, 0, 0, t->elems, w, h, t->format, is2d, 0, 1, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
     VkResult r = vk.vkCreateImage(V.dev, &ci, NULL, &x.img);
     if (!r) {
         VkMemoryRequirements mr; vk.vkGetImageMemoryRequirements(V.dev, x.img, &mr);
@@ -475,84 +443,4 @@ VkImageView vka_tbuf_image_view(int id, uint8_t dim) {
     if (x && x->copied_frame) { x->last = vka_frame(); v = x->v; }
     pthread_mutex_unlock(&g_mu);
     return v;
-}
-VkImageView vka_tbuf_pool_2d(int id, VkCommandBuffer cb) {
-    if (!vka_tbuf_pool_2d_enabled() || !cb) return VK_NULL_HANDLE;
-    vka_tbuf_refresh(id, 1, cb);
-    tb_t t;
-    if (!tb_of(id, &t)) return VK_NULL_HANDLE;
-    pthread_mutex_lock(&g_mu);
-    timg *x = img_find(&t, 1); VkImageView v = VK_NULL_HANDLE;
-    if (x && x->copied_frame) {
-        for (int i = 0; i < g_ni; i++) if (&g_i[i] != x && g_i[i].pool_bound && g_i[i].pool_id == id) { g_i[i].pool_bound = 0; g_i[i].pool_id = 0; }
-        x->pool_bound = 1; x->pool_id = id; x->last = vka_frame(); v = x->v;
-    }
-    pthread_mutex_unlock(&g_mu);
-    return v;
-}
-void vka_tbuf_refresh_pool(VkCommandBuffer cb, int only_dirty) {
-    if (!cb || !vka_tbuf_pool_2d_enabled() || !atomic_load_explicit(&g_ni, memory_order_relaxed)) return;
-    if (only_dirty && !atomic_load_explicit(&g_pool_img_dirty, memory_order_acquire)) return;
-    uint64_t fr = vka_frame();
-    static int *rids; static int rcap;   // replay thread only: avoid large stack arrays
-    int nc = 0;
-    pthread_mutex_lock(&g_mu);
-    if (g_ni > rcap) {
-        int *a = realloc(rids, (size_t)g_ni * sizeof *a);
-        if (a) { rids = a; rcap = g_ni; }
-    }
-    for (int i = 0; i < g_ni && nc < rcap; i++) {
-        if (!g_i[i].pool_bound || g_i[i].pool_id <= 0) continue;
-        if (g_i[i].dirty || (!only_dirty && g_i[i].copied_frame != fr)) rids[nc++] = g_i[i].pool_id;
-    }
-    atomic_store_explicit(&g_pool_img_dirty, 0, memory_order_release);
-    pthread_mutex_unlock(&g_mu);
-    if (!nc) return;
-    enum { CHUNK = 64 };
-    int copied = 0;
-    for (int base = 0; base < nc; base += CHUNK) {
-        int m = nc - base < CHUNK ? nc - base : CHUNK;
-        tb_t ts[CHUNK]; VkBuffer bufs[CHUNK]; VkDeviceSize offs[CHUNK]; int ok[CHUNK]; int any = 0, any_dead = 0;
-        for (int k = 0; k < m; k++) {
-            ok[k] = 0;
-            if (!tb_of(rids[base + k], &ts[k])) { ok[k] = -1; any_dead = 1; continue; }
-            uint64_t bytes = (uint64_t)ts[k].elems * ts[k].f.bpb;
-            VkDeviceSize got = tb_run(&ts[k], bytes, &bufs[k], &offs[k]);
-            if (got < bytes) {
-                VkBuffer b2; VkDeviceSize o2;
-                if (got > 0 && vka_addr_run(ts[k].addr + got, 1, &b2, &o2) > 0) vka_mem_join_span(ts[k].addr, bytes);
-                continue;
-            }
-            if (offs[k] % ts[k].f.bpb) continue;
-            ok[k] = 1; any++;
-        }
-        if (!any && !any_dead) continue;
-        pthread_mutex_lock(&g_mu);
-        for (int k = 0; k < m; k++) {
-            if (ok[k] < 0) {
-                for (int i = 0; i < g_ni; i++) if (g_i[i].pool_bound && g_i[i].pool_id == rids[base + k]) { g_i[i].pool_bound = 0; g_i[i].pool_id = 0; }
-                continue;
-            }
-            if (!ok[k]) continue;
-            timg *x = img_find(&ts[k], 1);
-            if (!x || !x->pool_bound || (!x->dirty && (only_dirty || x->copied_frame == fr))) continue;
-            if (!copied) vka_barrier(cb);
-            if (!x->laid) {
-                VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .srcAccessMask = 0, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-                                          .newLayout = VK_IMAGE_LAYOUT_GENERAL, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = x->img,
-                                          .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-                vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
-                x->laid = 1;
-            }
-            VkBufferImageCopy rg[2]; uint32_t nr = 0;
-            uint32_t full = ts[k].elems / ROW, rem = ts[k].elems % ROW;
-            if (full) rg[nr++] = (VkBufferImageCopy){offs[k], ROW, full, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {ROW, full, 1}};
-            if (rem) rg[nr++] = (VkBufferImageCopy){offs[k] + (VkDeviceSize)full * ROW * ts[k].f.bpb, rem, 1, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, (int32_t)full, 0}, {rem, 1, 1}};
-            vk.vkCmdCopyBufferToImage(cb, bufs[k], x->img, VK_IMAGE_LAYOUT_GENERAL, nr, rg);
-            x->copied_frame = fr; x->dirty = 0; x->last = fr;
-            copied++;
-        }
-        pthread_mutex_unlock(&g_mu);
-    }
-    if (copied) vka_barrier(cb);
 }

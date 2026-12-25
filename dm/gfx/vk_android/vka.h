@@ -117,7 +117,7 @@ void vka_exec_counts(uint64_t *ops, uint64_t *subs, uint64_t *rec_ns);   // vka_
 typedef struct {
     VkInstance inst; VkPhysicalDevice pd; VkDevice dev; VkQueue q; uint32_t qf;
     VkPhysicalDeviceProperties props; VkPhysicalDeviceMemoryProperties memp;
-    int placed, placed_range, unmap_reserve, fd_alias, bda, uab, uab_img, uab_tbuf, display_timing, has_android_surface;
+    int placed, placed_range, unmap_reserve, fd_alias, bda, uab, uab_img, uab_tbuf, uab_utbuf, display_timing, has_android_surface;
     int ray_query, rt_store;
     uint32_t as_scratch_alignment;
     int int64;   // shaderInt64: 64-bit integers in shaders (vka_shader.c lib_words rewrites the modules that use them only for buffer addresses when the device has none)
@@ -553,13 +553,7 @@ VkImageView vka_tbuf_image_view(int id, uint8_t dim);   // that image's view (af
 void vka_tbuf_wrote(uint64_t addr, uint64_t n);     // GPU work that writes guest memory [addr, addr+n) was recorded (vka_tex.c gw_add): images of buffer textures over it are copied again at their next use
 void vka_tbuf_drop_buf(VkBuffer buf, uint64_t lo, uint64_t hi);   // vka_mem.c: retire only texel buffer views belonging to buf (deferred until vka_tex_prepare updates descriptors)
 int vka_tbuf_take_drops(uint64_t *lo, uint64_t *hi, int max, int *all);   // vka_tex.c: address ranges whose cached texel buffer views were retired, to rebind set-1 tbuf_pool slots
-VkBufferView vka_tbuf_null_view(int u32);           // safe 1-element zero VkBufferView (u32=0 R32_SFLOAT, u32=1 R32_UINT) to clear dead/dropped set-1 tbuf_pool slots
-int vka_tbuf_pool_2d_enabled(void);                 // 1 when bindless tex_pool 2D buffer-texture copies are enabled (DM_VK_TBUF && DM_VK_TBUF_POOL_2D)
-VkImageView vka_tbuf_pool_2d(int id, VkCommandBuffer cb);   // copy buffer texture id to a 2D 16384-row image and mark it active in set-1 tex_pool (binding 0)
-int vka_tbuf_pool_dirty(void);                      // 1 when any tex_pool-bound 2D buffer texture image needs refresh after a GPU write
-void vka_tbuf_refresh_pool(VkCommandBuffer cb, int only_dirty);   // refresh active tex_pool 2D buffer texture copies outside a render pass (only_dirty=1: only GPU-dirtied ones)
-void vka_tbuf_wrote_all_pool(void);                 // a bindless tbuf_pool / tbuf_u32_pool write dispatch ran: mark tex_pool-bound buffer texture copies dirty
-int vka_tbuf_take_evicted(int *ids, VkImageView *views, int max);   // tex_pool (id, view) pairs evicted from cache (clear binding 0 to null BEFORE committing retires)
+VkBufferView vka_tbuf_null_view(int cls);           // safe 1-element zero VkBufferView (cls: 0 R32_SFLOAT, 1 R32_UINT, 2 R32_SINT) to clear dead/dropped set-1 tbuf/utbuf slots
 void vka_tbuf_commit_retires(uint64_t fence);       // replay thread only, after vkUpdateDescriptorSets: schedule vka_after(fence) destruction of retired views/images
 void vka_mem_join_span(uint64_t addr, uint64_t len);   // vka_mem.c: queue a contiguous segment join across [addr, addr+len) at the next submission start
 int vka_tex_id_pending(int id);                     // texture ID id is registered and its image is not made yet (its first use records commands)

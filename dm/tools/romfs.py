@@ -115,6 +115,12 @@ def is_image(path):
 
 def _resolve(path):
     p = _os.path.abspath(_os.fsdecode(path))
+    if 'nsp-direct.tsv:' in p:
+        pdir = _os.path.normpath(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', 'peanuts'))
+        if pdir not in sys.path: sys.path.insert(0, pdir)
+        import nsp_romfs as _nsp_romfs
+        found = _nsp_romfs.resolve(p, _fd_ranges)
+        if found: return found
     if '.nup:' in p or '.nsp:' in p or '.nx:' in p:   # a NUP file, a plaintext NSP or an NX archive (nup.py, nx.py)
         found = _nup.resolve(p)
         if found: return _NupView(*found), ''

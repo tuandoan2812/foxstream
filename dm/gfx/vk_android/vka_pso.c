@@ -110,7 +110,7 @@ static int layout_slow(vka_shader *const sh[VKA_NSTAGE], int compute, vka_layout
         if (!s || (st == 5) != (compute != 0)) continue;
         for (unsigned i = 0; i < s->e->bind_count; i++) {
             const dmsh_vk_bind *b = &s->b[i];
-            if (b->set != DMSH_VK_SET_DRAW || b->kind == DMSH_VK_KIND_TEX_POOL || b->kind == DMSH_VK_KIND_SAMP_POOL || b->kind == DMSH_VK_KIND_IMG_POOL || b->kind == DMSH_VK_KIND_TBUF_POOL || b->kind == DMSH_VK_KIND_TBUF_U32_POOL) continue;
+            if (b->set != DMSH_VK_SET_DRAW || b->kind == DMSH_VK_KIND_TEX_POOL || b->kind == DMSH_VK_KIND_SAMP_POOL || b->kind == DMSH_VK_KIND_IMG_POOL || b->kind == DMSH_VK_KIND_TBUF_POOL || b->kind == DMSH_VK_KIND_TBUF_U32_POOL || b->kind == DMSH_VK_KIND_UTBUF_F32_POOL || b->kind == DMSH_VK_KIND_UTBUF_U32_POOL || b->kind == DMSH_VK_KIND_UTBUF_S32_POOL || b->kind == DMSH_VK_KIND_TBUF_KIND_POOL) continue;
             if (k.n == MAXB) { VRED_ONCE("more than %d set-0 bindings in one pipeline", MAXB); return 0; }
             k.b[k.n].binding = b->binding; k.b[k.n].desc = b->desc; k.b[k.n].count = b->count ? b->count : 1; k.b[k.n].stages = (uint16_t)stage_bit(s->e->stage);
             ndesc += k.b[k.n].count; k.n++;

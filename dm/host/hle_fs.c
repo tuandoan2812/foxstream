@@ -15,6 +15,7 @@
 #include <stdatomic.h>
 #include "romfs_image.h"
 #include "nup_image.h"
+#include "../peanuts/peanuts_nsp.h"   // DM_ROMFS=nsp:<dump>[|<dump>]: direct encrypted NSP/XCI RomFS (IMG_ENT_NSP)
 #include "save_sync.h"
 
 // Every take-over in this file runs on the big host stack (hle_bigstack.c): path buffers are sized by PATH_MAX and one file open takes 6-7 KB of stack, while a game's save thread can have as little as 8 KB (Super Mario 3D World + Bowser's Fury)
@@ -201,8 +202,24 @@ static int nx_named(const char *spec) {
 // Reads and checks a RomFS image's header and index; NULL (and a red line) when it is not a complete image. A NUP container package
 // ("<file>.nup[:<selector>]", nup_image.h, android/NUP.md) and an NX archive's snapshot ("<file>.nx[:<selector>]", nx_image.h, android/NX.md) open as an image too
 static romfs_img *img_open(const char *path) {
+    if (pn_nsp_is_spec(path)) {
+        static uint64_t pid; if (!pid) { const char *e = getenv("DM_PROGRAM_ID"); pid = e ? strtoull(e, NULL, 16) : DM_GAME_PROGRAM_ID; }
+        char why[400] = ""; romfs_img *m = pn_nsp_open(path, pid, dm_main_build(), why, sizeof why);
+        if (m) LOG("fs dumps %s: %llu entries, read where they are (%s)", path, (unsigned long long)m->n, pn_nsp_describe(m));
+        else LOG("[RED] fs dumps %s: %s (errno=%d)", path, why, errno);
+        return m;
+    }
     if (nup_is_spec(path)) {
         char why[400] = ""; romfs_img *m = nup_image_open(path, why, sizeof why);
+#ifdef DM_NSP_DIRECT
+        if (!m) {
+            const char *c = strstr(path, ".nsp:aoc/"); char alt[1100];
+            if (c && !strstr(c + 1, ".nsp:") && snprintf(alt, sizeof alt, "nsp:%.*s|%s", (int)(c + 4 - path), path, c + 5) < (int)sizeof alt) {
+                LOG("fs NUP %s: plaintext NSP reader did not take it (%s); reading as encrypted add-on dump instead", path, why);
+                return img_open(alt);
+            }
+        }
+#endif
         if (m && nx_image_is(m)) { nx_aux *a = m->aux;
             LOG("fs NX %s: %llu entries, %llu files; the archive (generation %llu) has %llu blocks, %llu of them ZSTD (decoded per block when read, cache %llu MiB)", path,
                 (unsigned long long)m->n, (unsigned long long)a->nf, (unsigned long long)a->generation, (unsigned long long)a->nblk, (unsigned long long)a->nzblk, (unsigned long long)(a->budget >> 20)); }
@@ -401,7 +418,7 @@ static Result mount_impl(const char *name, const char *dir, int ro, int txn, int
         // A path that is neither is a stale or mistyped one (an old run command still naming the RomFS folder a rebuild replaced with RomFS.img): stop here, not at the game's
         // first failed read (Echoes of Wisdom crashed 0.3 s after nnMain, GitHub issue #615). Add-on content and system data check their own paths before they mount
         const char *bad = NULL;
-        if (nup_is_spec(dir)) { if (!(g_mnt[s].img = img_open(dir))) bad = nx_named(dir) ? "cannot be used as an NX package (the log line above says why)" : "cannot be used as a NUP package (the log line above says why)"; }
+        if (nup_is_spec(dir) || pn_nsp_is_spec(dir)) { if (!(g_mnt[s].img = img_open(dir))) bad = pn_nsp_is_spec(dir) ? "cannot be used as direct NSP/XCI dumps (the log line above says why)" : nx_named(dir) ? "cannot be used as an NX package (the log line above says why)" : "cannot be used as a NUP package (the log line above says why)"; }
         else if (stat(dir, &ist) || !(S_ISDIR(ist.st_mode) || S_ISREG(ist.st_mode))) bad = "are missing: neither a folder nor a RomFS image";
         else if (S_ISREG(ist.st_mode) && !(g_mnt[s].img = img_open(dir))) bad = "are not a complete RomFS image";
         if (!bad && g_mnt[s].img) separate_program_tree(g_mnt[s].img, dir);
@@ -671,7 +688,12 @@ static void log_ro_write(const char *path) {
 HLE_FORCE("_ZN2nn2fs22QueryMountRomCacheSizeEPm", "fsp-srv; rom reads the host directory directly, the cache gets only the minimum size", Result, h_fs_QueryRomCache, size_t *out) { *out = 0x1000; return RES_OK; }
 HLE_FORCE("_ZN2nn2fs8MountRomEPKcPvm", "fsp-srv; rom → host RomFS directory", Result, h_fs_MountRom, const char *name, void *cache, size_t sz) { dm_thread_service_request();
     (void)cache; (void)sz; char b[1024];
-    return mount_impl(name, envdir("DM_ROMFS", "romfs", b, sizeof b), 1, 0, 0, 0, 0, getenv("DM_ROMFS_OVERLAY"));
+    char nb[1100]; const char *nd = getenv("DM_NSP_ROMFS");
+    if (nd && *nd && snprintf(nb, sizeof nb, "nsp:%s", nd) >= (int)sizeof nb) {
+        LOG("[RED] fs mount %s: DM_NSP_ROMFS is %zu characters, more than %zu: nothing is mounted", name, strlen(nd), sizeof nb - 5);
+        return RES_TARGET_NOT_FOUND;
+    }
+    return mount_impl(name, nd && *nd ? nb : envdir("DM_ROMFS", "romfs", b, sizeof b), 1, 0, 0, 0, 0, getenv("DM_ROMFS_OVERLAY"));
 }
 // SDK 19+ overloads with a program index after the name (Metroid Prime 4: Beyond; a Switch 2 Edition's program 1, which reads program 0's RomFS too: Super Mario Bros. Wonder
 // mounts its own as "content" and the original's as "conorig"). Index n mounts DM_ROMFS_PROGRAM_<n> (a directory or a RomFS / .nup / .nx spec, as DM_ROMFS; an .nx names
@@ -719,7 +741,7 @@ static void romfs_tables(const char *dir, size_t *ndir, size_t *dbytes, size_t *
 static size_t romfs_work_size(const char *dir) {
     size_t ndir = 1, dbytes = 0x18, nfile = 0, fbytes = 0;   // the root directory has an entry with an empty name
     struct stat st;
-    if (nup_is_spec(dir) || (!stat(dir, &st) && S_ISREG(st.st_mode))) {
+    if (nup_is_spec(dir) || pn_nsp_is_spec(dir) || (!stat(dir, &st) && S_ISREG(st.st_mode))) {
         romfs_img *m = img_open(dir);
         if (!m) return 0x1000;
         for (uint64_t k = 1; k < m->n; k++) {
@@ -740,7 +762,13 @@ static int aoc_dir(char *dir, size_t n, int index) {
         if (!(base && *base && snprintf(dir, n, "%s/%d.%s", base, index, ext) < (int)n)) break;
         if (!stat(dir, &st) && S_ISREG(st.st_mode)) return snprintf(dir, n, "%s/%d.%s:aoc/%d", base, index, ext, index) < (int)n;
         char t[512]; ssize_t L = readlink(dir, t, sizeof t - 1); int fd;
-        if (L > 0 && (t[L] = 0, nup_fd_spec(t, &fd) > 0)) return snprintf(dir, n, "%s:aoc/%d", t, index) < (int)n;
+        if (L > 0 && (t[L] = 0, nup_fd_spec(t, &fd) > 0)) {
+            int ok = snprintf(dir, n, "%s:aoc/%d", t, index) < (int)n;
+#ifdef DM_NSP_DIRECT
+            if (ok && x == 1 && !nup_is_spec(dir)) ok = snprintf(dir, n, "nsp:%s|aoc/%d", t, index) < (int)n;
+#endif
+            return ok;
+        }
     }
     if (base && *base && snprintf(dir, n, "%s/%d.img", base, index) < (int)n && !stat(dir, &st) && S_ISREG(st.st_mode)) return 1;
     return base && *base && snprintf(dir, n, "%s/%d", base, index) < (int)n && !stat(dir, &st) && S_ISDIR(st.st_mode);
@@ -754,7 +782,7 @@ int dm_aoc_usable(int index) {
         LOG("[RED] aoc: add-on content %d in DM_AOC_DIR=%s is neither a folder, a RomFS image, a .nup, a .nsp nor a .nx that is there: the game runs without it", index, base ? base : "unset");
         return 0;
     }
-    if (nup_is_spec(dir) || (!stat(dir, &st) && S_ISREG(st.st_mode))) {
+    if (nup_is_spec(dir) || pn_nsp_is_spec(dir) || (!stat(dir, &st) && S_ISREG(st.st_mode))) {
         romfs_img *m = img_open(dir);   // a red line says why when it does not open
         if (!m) { LOG("[RED] aoc: add-on content %d (%s) cannot be read (the line above says why): the game runs without it", index, dir); return 0; }
         romfs_image_close(m);
@@ -938,7 +966,7 @@ int dm_control_read(off_t off, void *data, size_t size) {
         return n >= 0 && (size_t)n == size ? 0 : -1;
     }
     const char *rom = getenv("DM_ROMFS");
-    if (!rom || !*rom || nup_is_spec(rom)) return -1;
+    if (!rom || !*rom || nup_is_spec(rom) || pn_nsp_is_spec(rom)) return -1;
     char dir[1024], file[1100];
     if (strlcpy(dir, rom, sizeof dir) >= sizeof dir) return -1;
     size_t len = strlen(dir);
@@ -1481,6 +1509,8 @@ static int64_t img_serve(mount_t *m, int64_t k, const char *path) {
                 nup_z_put(m->img, ent->a);
                 got_header = 1;
             }
+        } else if (ent->flags & IMG_ENT_NSP) {
+            got_header = pn_nsp_read(m->img, ent, 0, h, 4);
         } else {
             got_header = romfs_image_read(m->img->fd, h, 4, (off_t)ent->a);
         }
@@ -1563,6 +1593,16 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
                 return RES_FAIL;
             }
             got = sz; nxdone = 1;
+        } else if (x->flags & IMG_ENT_NSP) {
+            romfs_img *m = g_mnt[IMG_M(h)].img; uint64_t f0 = now_ns(); int again = 0;
+            dm_guest_write_prepare(buf, sz);
+            while (sz && !pn_nsp_read(m, x, (uint64_t)off, buf, sz)) {
+                if (errno == EFAULT && again++ < 8) { dm_guest_write_prepare(buf, sz); continue; }
+                static _Atomic int said; if (said++ < 8) LOG("[RED] fs ReadFile: cannot read %zu bytes at %lld of direct dump (%s): %s", sz, (long long)off, pn_nsp_describe(m), pn_nsp_last_error());
+                return RES_FAIL;
+            }
+            *out = sz; fs_stat_note(1, f0, sz);
+            return RES_OK;
         } else if (x->flags & IMG_ENT_ZSTD) {   // a compressed NUP file: its decompressed bytes, held by the open (one more reference for this read, in case the game reads a closed handle)
             romfs_img *m = g_mnt[IMG_M(h)].img; char why[400] = ""; uint64_t f0 = now_ns();
             const uint8_t *src = nup_z_get(m, x->a, why, sizeof why);

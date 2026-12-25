@@ -30,7 +30,7 @@ CAPS = {1: 'Shader', 2: 'Geometry', 3: 'Tessellation', 25: 'ImageGatherExtended'
         63: 'GroupNonUniformArithmetic', 64: 'GroupNonUniformBallot', 65: 'GroupNonUniformShuffle', 66: 'GroupNonUniformShuffleRelative', 67: 'GroupNonUniformClustered',
         68: 'GroupNonUniformQuad', 4423: 'SubgroupBallotKHR', 4431: 'SubgroupVoteKHR', 5251: 'GeometryShaderPassthroughNV', 5254: 'ShaderViewportIndexLayerEXT',
         5255: 'ShaderViewportMaskNV', 5301: 'ShaderNonUniform', 5307: 'SampledImageArrayNonUniformIndexing',
-        5309: 'StorageImageArrayNonUniformIndexing', 5312: 'StorageTexelBufferArrayNonUniformIndexing',
+        5309: 'StorageImageArrayNonUniformIndexing', 5311: 'UniformTexelBufferArrayNonUniformIndexing', 5312: 'StorageTexelBufferArrayNonUniformIndexing',
         5347: 'PhysicalStorageBufferAddresses', 5363: 'FragmentShaderSampleInterlockEXT', 5372: 'FragmentShaderShadingRateInterlockEXT',
         5378: 'FragmentShaderPixelInterlockEXT', 5379: 'DemoteToHelperInvocation', 6022: 'CooperativeMatrixKHR', 6033: 'AtomicFloat32AddEXT',
         5013: 'ImageGatherBiasLodAMD', 5568: 'IntegerFunctions2INTEL', 5283: 'MeshShadingEXT'}
@@ -2831,6 +2831,288 @@ def hmma_lds(m, keep=None):
     m.index()
     promote_locals(m)
     return calls
+
+
+def pool_row_fetch_buffers(m, tex_pool_ids):
+    """Rewrite OpImageFetch on bindless 2D texture pool arrays (cp_t2d_cb0_40000000[tid]) to dispatch via Set-1
+    tbuf_kind_pool[tid] (binding 8): 0 -> 2D tex_pool[tid], 1 -> utbuf_f32_pool[tid], 2 -> utbuf_u32_pool[tid],
+    3 -> utbuf_s32_pool[tid] at linear index x + (y << 14). Emits one compact helper per (pool_var, has_lod,
+    res_ty, coord_ty, lod_ty) signature so no caller blocks/loops/OpPhi are split. -> sites rewritten."""
+    if not tex_pool_ids: return 0
+    DEC_ARRAY_STRIDE, DEC_NON_WRITABLE, DEC_OFFSET = 6, 24, 35
+    DEC_NON_UNIFORM = 5300
+    CAP_SAMPLED_BUFFER = 46
+    CAP_SHADER_NON_UNIFORM = 5301
+    CAP_SAMPLED_IMG_NON_UNIFORM = 5307
+    CAP_UNIFORM_TBUF_NON_UNIFORM = 5311
+
+    # Gather functions and scan for qualifying OpImageFetch sites
+    funcs = []
+    start = None
+    for i, x in enumerate(m.ins):
+        op = x[0] & 0xffff
+        if op == OP_FUNCTION: start = i
+        elif op == OP_FUNCTION_END and start is not None: funcs.append((start, i)); start = None
+
+    rtype = {i: t for i, (t, _) in m.consts.items()}
+    for x in m.ins:
+        op = x[0] & 0xffff
+        if op in (OP_CONSTANT_TRUE, OP_CONSTANT_FALSE, OP_CONSTANT_NULL, OP_CONSTANT_COMPOSITE, OP_SPEC_CONSTANT, OP_SPEC_CONSTANT_FALSE, 48, 51, 52, 1) and len(x) > 2:
+            rtype[x[2]] = x[1]
+
+    sites = []   # list of (ins_idx, pool_var, tid_id, tid_ty, coord_id, coord_ty, lod_id_or_None, lod_ty_or_None, res_ty, res_id, chain_ids)
+    for a, e in funcs:
+        defs = {}
+        for k in range(a, e + 1):
+            x = m.ins[k]; op = x[0] & 0xffff
+            if op == OP_FUNCTION_PARAMETER and len(x) >= 3:
+                rtype[x[2]] = x[1]
+            elif op not in NO_RESULT_OPS and op not in (OP_LABEL, OP_FUNCTION) and len(x) > 2:
+                defs[x[2]] = x; rtype[x[2]] = x[1]
+        for k in range(a, e + 1):
+            x = m.ins[k]; op = x[0] & 0xffff
+            if op != OP_IMAGE_FETCH: continue
+            if not (len(x) == 5 or (len(x) == 7 and x[5] == 0x2)): continue   # no operands or Lod only
+            res_ty, res_id, img_id, coord_id = x[1], x[2], x[3], x[4]
+            # Result must be a 4-component 32-bit float/uint/sint vector
+            if m.op(res_ty) != OP_TYPE_VECTOR or m.types[res_ty][3] != 4: continue
+            r_sca = m.types[res_ty][2]
+            if not (m.op(r_sca) == OP_TYPE_FLOAT and m.types[r_sca][2] == 32) and not (m.op(r_sca) == OP_TYPE_INT and m.types[r_sca][2] == 32):
+                continue
+            # Coordinate must be a 2-component 32-bit integer vector
+            coord_ty = rtype.get(coord_id)
+            if not coord_ty or m.op(coord_ty) != OP_TYPE_VECTOR or m.types[coord_ty][3] != 2: continue
+            c_sca = m.types[coord_ty][2]
+            if m.op(c_sca) != OP_TYPE_INT or m.types[c_sca][2] != 32: continue
+            # Trace img_id back to OpAccessChain on one of tex_pool_ids
+            v = img_id; chain = []; hit = None
+            for _ in range(8):
+                d = defs.get(v)
+                if not d: break
+                dop = d[0] & 0xffff
+                if dop in (OP_COPY_OBJECT, OP_IMAGE, OP_SAMPLED_IMAGE):
+                    chain.append(v); v = d[3]
+                elif dop == OP_LOAD and len(d) >= 4:
+                    chain.append(v)
+                    ac = defs.get(d[3])
+                    if ac and (ac[0] & 0xffff) in (OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN) and len(ac) == 5 and ac[3] in tex_pool_ids:
+                        chain.append(d[3])
+                        hit = (ac[3], ac[4])
+                    break
+                else:
+                    break
+            if not hit: continue
+            pool_var, tid_id = hit
+            tid_ty = rtype.get(tid_id)
+            if not tid_ty or m.op(tid_ty) != OP_TYPE_INT or m.types[tid_ty][2] != 32: continue
+            lod_id = x[6] if len(x) == 7 else None
+            lod_ty = rtype.get(lod_id) if lod_id is not None else None
+            if lod_id is not None and not lod_ty: continue
+            sites.append((k, pool_var, tid_id, tid_ty, coord_id, coord_ty, lod_id, lod_ty, res_ty, res_id, chain))
+
+    if not sites: return 0
+
+    # Declare shared Set-1 types, constants, and 4 new pool variables (bindings 5, 6, 7, 8)
+    u32 = m.add_type(OP_TYPE_INT, 32, 0)
+    i32 = m.add_type(OP_TYPE_INT, 32, 1)
+    f32 = m.add_type(OP_TYPE_FLOAT, 32)
+    bty = m.add_type(OP_TYPE_BOOL)
+    v4f = m.add_type(OP_TYPE_VECTOR, f32, 4)
+    v4u = m.add_type(OP_TYPE_VECTOR, u32, 4)
+    v4i = m.add_type(OP_TYPE_VECTOR, i32, 4)
+    c_65536 = m.add_const(u32, 65536)
+    c_u0 = m.add_const(u32, 0)
+    c_u14 = m.add_const(u32, 14)
+    c_i0 = m.add_const(i32, 0)
+
+    decl_names, decl_decos, new_globals = [], [], []
+
+    def make_utbuf(tag, sca_t, binding):
+        img_t = m.add_type(OP_TYPE_IMAGE, sca_t, DIM_BUFFER, 0, 0, 0, 1, 0)
+        arr_t = m.add_type(OP_TYPE_ARRAY, img_t, c_65536)
+        p_arr = m.add_type(OP_TYPE_POINTER, SC_UNIFORM_CONSTANT, arr_t)
+        p_el = m.add_type(OP_TYPE_POINTER, SC_UNIFORM_CONSTANT, img_t)
+        vid = m.new_id()
+        m._insert_decl([4 << 16 | OP_VARIABLE, p_arr, vid, SC_UNIFORM_CONSTANT])
+        nm = f'dm_utbuf_{tag}_pool_cb0_40000000'
+        decl_names.append([(2 + len(lit_string(nm))) << 16 | OP_NAME, vid, *lit_string(nm)])
+        decl_decos.extend([[4 << 16 | OP_DECORATE, vid, DEC_SET, 1], [4 << 16 | OP_DECORATE, vid, DEC_BINDING, binding]])
+        new_globals.append(vid)
+        return vid, img_t, p_el
+
+    uf_var, uf_img, uf_ptr = make_utbuf('f32', f32, 5)
+    uu_var, uu_img, uu_ptr = make_utbuf('u32', u32, 6)
+    us_var, us_img, us_ptr = make_utbuf('s32', i32, 7)
+
+    sc_sb = SC_STORAGE_BUFFER if m.header[1] >= 0x00010300 else SC_UNIFORM
+    dec_blk = DEC_BLOCK if sc_sb == SC_STORAGE_BUFFER else DEC_BUFFER_BLOCK
+    rt_arr = m.new_id()
+    m._insert_decl([3 << 16 | OP_TYPE_RUNTIME_ARRAY, rt_arr, u32])
+    m.types[rt_arr] = [3 << 16 | OP_TYPE_RUNTIME_ARRAY, rt_arr, u32]
+    st_kind = m.new_id()
+    m._insert_decl([3 << 16 | OP_TYPE_STRUCT, st_kind, rt_arr])
+    m.types[st_kind] = [3 << 16 | OP_TYPE_STRUCT, st_kind, rt_arr]
+    p_st_kind = m.add_type(OP_TYPE_POINTER, sc_sb, st_kind)
+    p_u32_sb = m.add_type(OP_TYPE_POINTER, sc_sb, u32)
+    kind_var = m.new_id()
+    m._insert_decl([4 << 16 | OP_VARIABLE, p_st_kind, kind_var, sc_sb])
+    knm = 'dm_tbuf_kind_pool_cb0_40000000'
+    decl_names.append([(2 + len(lit_string(knm))) << 16 | OP_NAME, kind_var, *lit_string(knm)])
+    decl_decos.extend([
+        [4 << 16 | OP_DECORATE, rt_arr, DEC_ARRAY_STRIDE, 4],
+        [3 << 16 | OP_DECORATE, st_kind, dec_blk],
+        [5 << 16 | OP_MEMBER_DECORATE, st_kind, 0, DEC_OFFSET, 0],
+        [4 << 16 | OP_MEMBER_DECORATE, st_kind, 0, DEC_NON_WRITABLE],
+        [4 << 16 | OP_DECORATE, kind_var, DEC_SET, 1],
+        [4 << 16 | OP_DECORATE, kind_var, DEC_BINDING, 8],
+    ])
+    new_globals.append(kind_var)
+
+    # Emit one helper function per distinct signature
+    helpers = {}   # (pool_var, has_lod, res_ty, coord_ty, lod_ty) -> fid
+    helper_ins = []
+    nonuniform_ids = []
+
+    for _, pool_var, _, _, _, coord_ty, lod_id, lod_ty, res_ty, _, _ in sites:
+        sig = (pool_var, lod_id is not None, res_ty, coord_ty, lod_ty)
+        if sig in helpers: continue
+        # Resolve pool_var element type & pointer-to-element type
+        p_pool_arr, _ = m.vars[pool_var]
+        arr_t = m.pointee(p_pool_arr)[1]
+        img2d_t = m.types[arr_t][2]
+        p_img2d = m.add_type(OP_TYPE_POINTER, SC_UNIFORM_CONSTANT, img2d_t)
+        c_sca = m.types[coord_ty][2]
+
+        param_tys = [u32, coord_ty] + ([lod_ty] if lod_id is not None else [])
+        fty = m.add_type(OP_TYPE_FUNCTION_, res_ty, *param_tys)
+        fid = m.new_id()
+        p_tid, p_coord = m.new_id(), m.new_id()
+        p_lod = m.new_id() if lod_id is not None else None
+        hnm = f'dm_pool_fetch_{len(helpers)}'
+        decl_names.append([(2 + len(lit_string(hnm))) << 16 | OP_NAME, fid, *lit_string(hnm)])
+
+        ins = [[5 << 16 | OP_FUNCTION, res_ty, fid, 0, fty],
+               [3 << 16 | OP_FUNCTION_PARAMETER, u32, p_tid],
+               [3 << 16 | OP_FUNCTION_PARAMETER, coord_ty, p_coord]]
+        if p_lod is not None:
+            ins.append([3 << 16 | OP_FUNCTION_PARAMETER, lod_ty, p_lod])
+
+        def op(o, *w): ins.append([(1 + len(w)) << 16 | o, *w])
+        def val(o, ty, *w): r = m.new_id(); ins.append([(3 + len(w)) << 16 | o, ty, r, *w]); return r
+
+        L_ent, L_tex, L_f, L_u, L_s, L_m = (m.new_id() for _ in range(6))
+        op(OP_LABEL, L_ent)
+        in_rng = val(OP_ULESS_THAN, bty, p_tid, c_65536)
+        safe_tid = val(OP_SELECT, u32, in_rng, p_tid, c_u0)
+        k_ptr = val(OP_ACCESS_CHAIN, p_u32_sb, kind_var, c_i0, safe_tid)
+        k_raw = val(OP_LOAD, u32, k_ptr)
+        kind = val(OP_SELECT, u32, in_rng, k_raw, c_u0)
+        op(OP_SELECTION_MERGE, L_m, 0)
+        op(OP_SWITCH, kind, L_tex, 1, L_f, 2, L_u, 3, L_s)
+
+        # Default (kind == 0): 2D texture pool fetch
+        op(OP_LABEL, L_tex)
+        p2d = val(OP_ACCESS_CHAIN, p_img2d, pool_var, p_tid)
+        im2d = val(OP_LOAD, img2d_t, p2d)
+        nonuniform_ids.extend((p2d, im2d))
+        if p_lod is not None:
+            r_tex = val(OP_IMAGE_FETCH, res_ty, im2d, p_coord, 0x2, p_lod)
+        else:
+            r_tex = val(OP_IMAGE_FETCH, res_ty, im2d, p_coord)
+        op(OP_BRANCH, L_m)
+
+        def emit_utbuf_branch(lbl, uvar, uimg, uptr, vec_t):
+            op(OP_LABEL, lbl)
+            cx = val(OP_COMPOSITE_EXTRACT, c_sca, p_coord, 0)
+            cy = val(OP_COMPOSITE_EXTRACT, c_sca, p_coord, 1)
+            cxu = cx if c_sca == u32 else val(OP_BITCAST, u32, cx)
+            cyu = cy if c_sca == u32 else val(OP_BITCAST, u32, cy)
+            lin = val(OP_IADD, u32, cxu, val(OP_SHL_LOGICAL, u32, cyu, c_u14))
+            pb = val(OP_ACCESS_CHAIN, uptr, uvar, safe_tid)
+            ib = val(OP_LOAD, uimg, pb)
+            nonuniform_ids.extend((pb, ib))
+            rv = val(OP_IMAGE_FETCH, vec_t, ib, lin)
+            if vec_t != res_ty:
+                rv = val(OP_BITCAST, res_ty, rv)
+            op(OP_BRANCH, L_m)
+            return rv
+
+        r_f = emit_utbuf_branch(L_f, uf_var, uf_img, uf_ptr, v4f)
+        r_u = emit_utbuf_branch(L_u, uu_var, uu_img, uu_ptr, v4u)
+        r_s = emit_utbuf_branch(L_s, us_var, us_img, us_ptr, v4i)
+
+        op(OP_LABEL, L_m)
+        ret = val(OP_PHI, res_ty, r_tex, L_tex, r_f, L_f, r_u, L_u, r_s, L_s)
+        op(OP_RETURN_VALUE, ret)
+        op(OP_FUNCTION_END)
+        helper_ins.extend(ins)
+        helpers[sig] = fid
+
+    # Rewrite call sites (note: m._insert_decl shifted earlier indices! Find each fetch by its unique res_id)
+    site_by_res = {s[9]: s for s in sites}
+    chain_candidates = set()
+    for s in sites: chain_candidates.update(s[10])
+
+    out = []
+    for x in m.ins:
+        op = x[0] & 0xffff
+        if op == OP_IMAGE_FETCH and len(x) >= 5 and x[2] in site_by_res:
+            _, pool_var, tid_id, tid_ty, coord_id, coord_ty, lod_id, lod_ty, res_ty, res_id, _ = site_by_res[x[2]]
+            fid = helpers[(pool_var, lod_id is not None, res_ty, coord_ty, lod_ty)]
+            if tid_ty != u32:
+                tid_u = m.new_id()
+                out.append([4 << 16 | OP_BITCAST, u32, tid_u, tid_id])
+            else:
+                tid_u = tid_id
+            call_args = [tid_u, coord_id] + ([lod_id] if lod_id is not None else [])
+            out.append([(4 + len(call_args)) << 16 | OP_FUNCTION_CALL, res_ty, res_id, fid, *call_args])
+        else:
+            out.append(x)
+    m.ins = out + helper_ins
+
+    # Prune dead OpLoad / OpImage / OpSampledImage / OpCopyObject / OpAccessChain from rewritten fetch chains
+    # so vka_spv_pool_fb does not instrument dead Binding-0 accesses for buffer textures.
+    while chain_candidates:
+        used_ids = set()
+        for x in m.ins:
+            for uid in id_operands(x): used_ids.add(uid)
+        dead = chain_candidates - used_ids
+        if not dead: break
+        m.ins = [x for x in m.ins if not (
+            (len(x) > 2 and (x[0] & 0xffff) not in NO_RESULT_OPS and (x[0] & 0xffff) not in (OP_NAME, OP_DECORATE, OP_MEMBER_DECORATE, OP_LABEL) and x[2] in dead) or
+            ((x[0] & 0xffff) in (OP_NAME, OP_DECORATE) and len(x) >= 2 and x[1] in dead)
+        )]
+        chain_candidates -= dead
+
+    # Insert NonUniform decorations, names, decorations, entry-point interface, capabilities, extension
+    for ident in nonuniform_ids:
+        decl_decos.append([3 << 16 | OP_DECORATE, ident, DEC_NON_UNIFORM])
+    if decl_decos:
+        at = max(k for k, y in enumerate(m.ins) if (y[0] & 0xffff) in (OP_DECORATE, OP_MEMBER_DECORATE)) + 1
+        m.ins[at:at] = decl_decos
+    if decl_names:
+        names = [k for k, y in enumerate(m.ins) if (y[0] & 0xffff) == OP_NAME]
+        at = names[-1] + 1 if names else next(k for k, y in enumerate(m.ins) if (y[0] & 0xffff) in (OP_DECORATE, OP_MEMBER_DECORATE))
+        m.ins[at:at] = decl_names
+    if m.header[1] >= 0x00010400:
+        have = set(m.interface())
+        add_ep = [v for v in new_globals if v not in have]
+        if add_ep:
+            m.entry.extend(add_ep)
+            m.entry[0] = len(m.entry) << 16 | OP_ENTRY_POINT
+    need_caps = {CAP_SAMPLED_BUFFER, CAP_SHADER_NON_UNIFORM, CAP_SAMPLED_IMG_NON_UNIFORM, CAP_UNIFORM_TBUF_NON_UNIFORM} - set(m.caps)
+    if need_caps:
+        at = max(k for k, y in enumerate(m.ins) if (y[0] & 0xffff) == OP_CAPABILITY) + 1
+        for c in sorted(need_caps):
+            m.ins.insert(at, [2 << 16 | OP_CAPABILITY, c])
+            at += 1
+    ext_name = 'SPV_EXT_descriptor_indexing'
+    has_ext = any((y[0] & 0xffff) == OP_EXTENSION and string_at(y, 1)[0] == ext_name for y in m.ins)
+    if not has_ext and m.header[1] < 0x00010500:
+        at = max(k for k, y in enumerate(m.ins) if (y[0] & 0xffff) in (OP_CAPABILITY, OP_EXTENSION)) + 1
+        m.ins.insert(at, [(1 + len(lit_string(ext_name))) << 16 | OP_EXTENSION, *lit_string(ext_name)])
+    m.index()
+    return len(sites)
 
 
 def mark_pool_nonuniform(m, img_pools, tbuf_pools):

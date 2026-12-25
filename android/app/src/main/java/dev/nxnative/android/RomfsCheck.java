@@ -153,6 +153,11 @@ final class RomfsCheck {
     /** A RomFS file's bytes (of a .nup: its first MiB at most, enough for the small files the checks read); IOException when the file is not there */
     private static byte[] bytes(String romfs, String path) throws IOException {
         byte[] b;
+        if (romfs.contains(NspDirect.MANIFEST + ":") || romfs.startsWith("nsp:")) {
+            b = NspDirect.readRomfsFile(romfs, path, 1 << 20);
+            if (b == null) throw new IOException(romfs + "/" + path + " is not there");
+            return b;
+        }
         Nup.Ref r = Nup.parse(romfs);
         if (r != null) {
             Nup nup = Nup.open(new File(r.path));

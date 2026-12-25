@@ -35,7 +35,7 @@ class PackZipJvm(unittest.TestCase):
             d = Path(d)
             (d / 'stub').mkdir()
             (d / 'stub/BuildConfig.java').write_text(STUB)
-            srcs = [SRC / f'{n}.java' for n in ('PackZip', 'BcatImport', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'Nup', 'Nsp', 'Nx', 'Zstd', 'Profile', 'ShaderLibs', 'SaveStore', 'Streams')]
+            srcs = [SRC / f'{n}.java' for n in ('PackZip', 'BcatImport', 'Pack', 'DumpLayout', 'BuildCheck', 'RomfsCheck', 'NspDirect', 'Nup', 'Nsp', 'Nx', 'Zstd', 'Profile', 'ShaderLibs', 'SaveStore', 'Streams')]
             r = subprocess.run(['javac', '-Xlint:all,-try', '-Werror', '-d', str(d / 'classes'), str(WORDS), *map(str, srcs), str(test), str(d / 'stub/BuildConfig.java')],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

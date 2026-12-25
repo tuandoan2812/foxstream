@@ -14,12 +14,14 @@
 
 // The host ABI the rows were checked against: when DMSH_VK_ABI moves, the table is not used (vka_abi_compat_of) until its rows are checked again against the new
 // headers and this line is raised (the unit test t_android_shlib fails meanwhile)
-#define VKA_ABI_COMPAT_FOR "29daf4d7f456"
+#define VKA_ABI_COMPAT_FOR "e79a45f36f0b"
 // The rows' ABIs, space-separated, in the table's order: what the launcher reads (build.gradle NX_DMSH_VK_ABI_COMPAT, ShaderLibs.playable)
-#define DMSH_VK_ABI_COMPAT "981b3ece738a 33cfc5a2bc13 f0d3360606c1 7fc4672fdb74 2059ca1e9d54 4fbeb79f5ab7 228b73bd10f6 674db0a4ff79"
+#define DMSH_VK_ABI_COMPAT "29daf4d7f456 981b3ece738a 33cfc5a2bc13 f0d3360606c1 7fc4672fdb74 2059ca1e9d54 4fbeb79f5ab7 228b73bd10f6 674db0a4ff79"
 
 typedef struct { const char *abi; unsigned differs; } vka_abi_compat_row;
 static const vka_abi_compat_row vka_abi_compat[] = {
+    // Before FoxStream v0.4.3 set-1 uniform texel buffer pools + tbuf_kind SSBO (bindings 5-8): additive only; older libraries never use bindings 5-8
+    {"29daf4d7f456", 0},
     // Before FoxStream v0.4.2 dual tbuf_pool split (dmsh_abi_vk.h DMSH_VK_KIND_TBUF_U32_POOL, binding 4): additive only; older libraries never use binding 4
     {"981b3ece738a", 0},
     // Before FoxStream v0.4 set-1 storage image / storage texel buffer pools (dmsh_abi_vk.h DMSH_VK_KIND_IMG_POOL / TBUF_POOL, bindings 2-3): additive only; older libraries never use bindings 2-3

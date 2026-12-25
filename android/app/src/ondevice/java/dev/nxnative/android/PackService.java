@@ -913,6 +913,12 @@ public final class PackService extends Service {
             }
         }
         PackEngine.setenv("DM_NUP_FD", nupFd);
+        File foxKeys = FoxImporter.keysFile(this);
+        if (foxKeys.isFile()) {
+            NspDirect.setKeysPath(foxKeys.getAbsolutePath());
+            PackEngine.setenv("DM_NX_KEYS", foxKeys.getAbsolutePath());
+        }
+        PackEngine.setenv("DM_NXIMPORT_LIB", "libnximport.so");
         // vk_android_build.py: the per-shader results (kept until the job is done: a rerun resumes from them), the translator and SPIRV-Tools from the APK's lib/
         // (bare names: the linker finds them in the APK, as System.loadLibrary does; ctypes loads them in this process)
         PackEngine.setenv("DMSH_VK_ABSENT_FILE", absentFile);   // set (or emptied) for every step and retry

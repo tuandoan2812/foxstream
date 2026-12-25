@@ -461,6 +461,7 @@ final class Pack {
      * no such package or it has no RomFS; IOException when the .nup cannot be read
      */
     String romfsPath(File game) throws IOException {
+        if (NspDirect.isDirect(game)) return NspDirect.romfsSpec(game);
         String gv = gameVersion(game);
         if (program == 0 && !gv.equals(version)) {   // (a program pack's RomFS is its own program/<n> folder's, whatever program 0's versions are) the pack's build under another version of this dump: that version's RomFS (its own, else the base's), as Prepare would pack it
             long v = Long.parseLong(gv);
@@ -564,6 +565,18 @@ final class Pack {
 
     Map<String, String> aocLinks(File game, List<String> skipped) {
         Map<String, String> out = new LinkedHashMap<>();
+        if (NspDirect.isDirect(game)) {
+            try {
+                NspDirect.Manifest dm = NspDirect.read(game);
+                for (NspDirect.Aoc a : dm.aoc.values()) {
+                    if (a.file.isFile()) out.put(a.index + ".nsp", a.file.getAbsolutePath());
+                    else if (skipped != null) skipped.add("add-on " + a.index + ": missing " + a.file.getName() + ": the game runs without it");
+                }
+            } catch (IOException ex) {
+                if (skipped != null) skipped.add("direct NSP/XCI add-ons unreadable: " + ex.getMessage());
+            }
+            return out;
+        }
         boolean nup = Nup.isNup(game);
         for (Map.Entry<Integer, String> e : aoc.entrySet()) {
             if (!nup) {

@@ -2082,11 +2082,6 @@ static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], cons
     return sets_push(lay, bp, any_pool);
 }
 // Images first used by a draw (from the walk, walk_all), or remade with storage use (vka_tex.c img_storage_upgrade): dry = only whether there is one
-static int sh_reads_tex_pool(const vka_shader *s) {
-    if (!s || !s->e) return 0;
-    for (unsigned i = 0; i < s->e->bind_count; i++) if (s->b[i].kind == DMSH_VK_KIND_TEX_POOL) return 1;
-    return 0;
-}
 static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int dry) {
     (void)d; int any = 0;
     for (int st = 0; st < VKA_NSTAGE; st++) {
@@ -2100,10 +2095,6 @@ static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], in
         for (int i = 0; i < g_wk.n[st]; i++) if (r[i].what == VKA_R_TEX && r[i].tid && vka_tbuf_pending(r[i].tid, r[i].dim)) {   // a buffer texture read as an image: its copy (vka_tbuf.c), outside the pass
             any = 1; if (dry) return 1;
             vka_tbuf_refresh(r[i].tid, r[i].dim, g_cb);
-        }
-        if (g_wk.pool[st] && vka_tbuf_pool_dirty() && sh_reads_tex_pool(sh[st])) {
-            any = 1; if (dry) return 1;
-            vka_tbuf_refresh_pool(g_cb, 1);
         }
     }
     return any;
@@ -4396,8 +4387,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
       for (int i = 0; i < g_wk.n[5]; i++) if (g_wk.r[5][i].what == VKA_R_TEX && g_wk.r[5][i].tid && (rc ? vka_tex_id_is_buffer(g_wk.r[5][i].tid) : vka_tbuf_pending(g_wk.r[5][i].tid, g_wk.r[5][i].dim))) {
           if (rc) vka_tbuf_refresh_force(g_wk.r[5][i].tid, g_wk.r[5][i].dim, g_cb);
           else vka_tbuf_refresh(g_wk.r[5][i].tid, g_wk.r[5][i].dim, g_cb);   // buffer textures read as images: their copies (vka_tbuf.c; no pass is open)
-      }
-      if (g_wk.pool[5] && vka_tbuf_pool_dirty() && sh_reads_tex_pool(sh[5])) vka_tbuf_refresh_pool(g_cb, 1); }
+      } }
     first_store_write writes[DMSH_VK_FIRST_STORE_MAX];
     unsigned first_count = first_store_prepare(d, dp, sh[5], writes, &c0);
     if (!bind_sets(d, sh, &lay, VK_PIPELINE_BIND_POINT_COMPUTE, &c0)) { g_skipped++; return; }
@@ -4429,15 +4419,6 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     else if (dp->x > 0 && dp->y > 0 && dp->z > 0) {
         if (sb && (uint64_t)dp->x * dp->y * dp->z > ns) spill_dispatch((uint32_t)dp->x, (uint32_t)dp->y, (uint32_t)dp->z, ns);
         else vk.vkCmdDispatch(g_cb, (uint32_t)dp->x, (uint32_t)dp->y, (uint32_t)dp->z);
-    }
-    if (g_wk.pool[5]) {
-        for (unsigned bi = 0; bi < sh[5]->e->bind_count; bi++) {
-            const dmsh_vk_bind *bb = &sh[5]->b[bi];
-            if ((bb->kind == DMSH_VK_KIND_TBUF_POOL || bb->kind == DMSH_VK_KIND_TBUF_U32_POOL) && (bb->flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC))) {
-                vka_tbuf_wrote_all_pool();
-                break;
-            }
-        }
     }
     disp_count(sh[5]->key, dp->caller, dp->ind ? 0 : (uint64_t)(dp->x > 0 ? dp->x : 0) * (uint64_t)(dp->y > 0 ? dp->y : 0) * (uint64_t)(dp->z > 0 ? dp->z : 0));
     if (sb || vka_nan_on() || VKA_ENV("DM_VK_DISPATCH_ORDER", 0)) vka_barrier(g_cb);   // (a spill: frees the shared memory spill buffer for the next dispatch)

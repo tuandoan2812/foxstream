@@ -48,6 +48,17 @@ def program_id(npdm):   # the ACI0 program ID of main.npdm
 def in_nup(p): return nup.split(p) is not None   # a path inside a NUP file, a plaintext NSP or an NX archive (romfs.Path), read through romfs.py
 
 
+def is_direct(folder):
+    return isinstance(folder, Path) and (folder / 'nsp-direct.tsv').is_file()
+
+
+def _direct_manifest(folder):
+    pdir = str(Path(__file__).resolve().parents[1] / 'dm/peanuts')
+    if pdir not in sys.path: sys.path.insert(0, pdir)
+    import nsp_romfs
+    return nsp_romfs.parse_manifest(folder / 'nsp-direct.tsv')
+
+
 def is_nx(container):   # whether a container nup.open_nup gave is an NX archive (dm/tools/nx.py): its snapshots also hold the game's other programs, program<n>/
     return getattr(container, 'programs_inside', False)
 
@@ -131,7 +142,7 @@ def is_dump(folder):   # whether a folder has the layout above: a main.npdm in b
     # packing the base version itself then fails on its missing romfs)
     ups, base = updates(folder).values(), base_dir(folder)
     return ((base / 'exefs/main.npdm').is_file() or any((v / 'exefs/main.npdm').is_file() for v in ups)) \
-        and ((base / 'romfs').is_dir() or any((v / 'romfs').is_dir() for v in ups))
+        and (is_direct(folder) or (base / 'romfs').is_dir() or any((v / 'romfs').is_dir() for v in ups))
 
 
 def main_npdm(folder):   # the dump's main.npdm the title ID is read from: the base's, else the newest update's that has one (an update's NPDM carries the base's program ID)
@@ -181,6 +192,7 @@ def version_dir(dump, vers, ver):   # the folder of a version scan() found: upda
 
 def version_part(dump, vers, ver, part):   # a version's exefs or romfs: its own when it has one (exefs with main, romfs with files), else the base's (an update overrides
     # the base part by part: the Android launcher's DumpLayout reads dumps the same way)
+    if part == 'romfs' and is_direct(dump): return romfs.Path(f'{dump / "nsp-direct.tsv"}:romfs')
     own = version_dir(dump, vers, ver) / part
     try: has = (own / 'main').is_file() if part == 'exefs' else own.is_dir() and any(True for _ in own.iterdir())
     except (OSError, nup.Error): has = False
@@ -243,6 +255,10 @@ def scan(dump):
         if not 0 < (index := dlc_index(tid, app)) <= 2000: raise Error(f'{d}: {tid:016X} is not a DLC of {app:016X}')
         dlc[(app & ~0xFF) + 0x1000 + index] = dlc_romfs(d)   # named in the game's range, as nup_scan names them
     dlc.update(patches)
+    if is_direct(dump):
+        for idx, (_tid, _) in sorted(_direct_manifest(dump).aoc.items()):
+            if 0 < idx <= 2000:
+                dlc.setdefault((app & ~0xFF) + 0x1000 + idx, romfs.Path(f'{dump / "nsp-direct.tsv"}:aoc/{idx}'))
     return app, vers, dlc
 
 
@@ -306,7 +322,7 @@ def dlc_romfs(d):
 def dlc_required_version(rom):
     """The game version an add-on's RomFS needs: RequiredApplicationVersion of the content meta record beside it (a data patch's, else the add-on's: the package
     the RomFS came from), 0 when there is none (the flattened layout, a NUP file). On the console an add-on below it is not used"""
-    if in_nup(rom): return 0
+    if in_nup(rom) or 'nsp-direct.tsv:' in str(rom): return 0
     metas = [m for m in (rom.parent / 'meta', rom.parent.parent / 'meta') if m.is_dir()][:1]
     try: return max((cnmt.read(f).required_version for m in metas for f in sorted(m.glob('*.cnmt'))), default=0)
     except cnmt.Error as e: raise Error(str(e)) from None

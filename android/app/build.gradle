@@ -564,7 +564,7 @@ if (nxPackEngine == 'native') {
     def toolsZip = tasks.register('nxPackTools', Zip) {
         from(repo) {
             include 'scripts/*.py', 'dm/tools/*.py', 'dm/games/*.py', 'dm/gfx/nvn/*.h'
-            include 'dm/peanuts/reuse/*.py'
+            include 'dm/peanuts/reuse/*.py', 'dm/peanuts/nsp_romfs.py'
             include 'dm/tools/rewriter_equiv/*'   // earlier rewriter files of identical output: their pack keys still count (pack_android.py EQUIV, RewriteKey)
             packProfiles.each { include "dm/games/$it/**" }
             include 'dm/games/*/patches.py'   // every profile's rewriter patches: patch_nso.py lists them all in build_src.sha256, as on the Mac
