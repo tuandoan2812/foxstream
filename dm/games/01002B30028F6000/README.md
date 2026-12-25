@@ -1,5 +1,4 @@
 # Celeste (`01002B30028F6000`)
-<!-- games table row: sdk=15.3.2 (1.3.0.0: 7.3.2) | engine=MonoGame (C# → C++ by BRUTE) -->
 
 Update 1.4.1.1 (v589824; the title shows v.1.4.1.0), SDK 15.3.2. MonoGame for the Switch: MonoGame's and the game's C# compiled to C++ by Sickhead's BRUTE into `main` (78 MB with its bss), FMOD Studio sound (its banks in `Content/FMOD/Desktop`) through AudioOut, on NVN. Modules `main` and `sdk` only; `sdk` is the same build as Paper Mario: The Thousand-Year Door 1.0.1's ([0100ECD018EBE000](../0100ECD018EBE000/README.md)). Brought up with no host change; plays on the iPhone.
 
@@ -14,7 +13,7 @@ The provisional profile's guesses held: no key needed changing.
 | `sys_resource 0x0` | [`game.tsv`](game.tsv) | the NPDM declares no system resource, so `IsVirtualAddressMemoryEnabled` is false, as on Horizon: no virtual address memory. The game sets a 3.11 GB heap (pool − used memory) |
 | 4 GB layout: `mem_reserve 0x100000000`, `mem_alias 0x10000000`, `mem_stack 0x10000000`, `app_pool 0xCD500000` | `game.tsv` | 256 MB in front + 256 MB alias region + 256 MB stack region + 3.25 GB heap region |
 | `mem_used 0x6400000` (100 MB) | `game.tsv` | the rewritten modules are larger than the default 64 MB of used memory (BRUTE's `main` alone is 78 MB with its bss), so the heap request plus the modules would exceed the pool |
-| Node area cut and 4 MB / 32 MB / 1 GB → 2 MB region alignment (SDK 20's) | `packer/sdk_patches.py` SDK-wide rules, `sdk` build `8618895246b4…` | Absolum's cuts, from the SDK-wide rules on this build (Paper Mario's); Celeste has no virtual address memory and never makes an address region |
+| Node area cut and 4 MB / 32 MB / 1 GB → 2 MB region alignment (SDK 20's) | `dm/tools/sdk_patches.py` SDK-wide rules, `sdk` build `8618895246b4…` | Absolum's cuts, from the SDK-wide rules on this build (Paper Mario's); Celeste has no virtual address memory and never makes an address region |
 | `shader_groups /Content/=content` | `game.tsv` | the MonoGame effects; see [Shaders](#shaders) |
 
 No `pad_layout`: the virtual gamepad starts in the 2D layout (the default).
@@ -38,29 +37,10 @@ No `pad_layout`: the virtual gamepad starts in the 2D layout (the default).
 
 General host changes first needed here; each applies to every game:
 
-- **MonoGame effects** (MGFX) in XNB files and in `main` (`mgfx_effect` in `shader_split.py`): [MGFX effects in MonoGame XNB files](../../peanuts-docs/reference/shaders.md#mgfx-effects-in-monogame-xnb-files).
-- **Capstone 5 pinned:** packing with Capstone 6 installed stopped in `patch_nso.py` with `CS_ARCH_ARM64` undefined: [Capstone API version](../../peanuts-docs/reference/rewriter.md#capstone-api-version).
-- **Resolved:** iOS-only shader cache hits must also restore Mac analysis files: [Target selection keeps the shader analysis files in the cache](../../peanuts-docs/reference/shaders.md#target-selection-keeps-the-shader-analysis-files-in-the-cache).
-
-## Tested on
-
-- 1.4.1.1: the Mac and the iPhone, in the sections above.
-- 1.3.0.0: AYN Thor (Snapdragon 8 Gen 2, Adreno 740, 16 GB, Android 13) with Turnip T30 (26.3.0), [Update 1.3.0.0](#update-1300).
-
-## Builds
-
-| Version | SDK | `main` | `sdk` |
-|---|---|---|---|
-| 1.4.1.1 (`v589824`), the package | 15.3.2 | `9382989af9636a1e02aeb3693094e87d` | `8618895246b420329b77746b960a66ab` |
-| 1.3.0.0 (`v327680`) | 7.3.2 | `5eae657929360479457d110287a4bda5` | `fcf93a41b08c5193a1410d262602dc62` |
+- **MonoGame effects** (MGFX) in XNB files and in `main` (`mgfx_effect` in `shader_split.py`): [MGFX effects in MonoGame XNB files](../../../docs/reference/shaders.md#mgfx-effects-in-monogame-xnb-files).
+- **Capstone 5 pinned:** packing with Capstone 6 installed stopped in `patch_nso.py` with `CS_ARCH_ARM64` undefined: [Capstone API version](../../../docs/reference/rewriter.md#capstone-api-version).
+- **Resolved:** iOS-only shader cache hits must also restore Mac analysis files: [Target selection keeps the shader analysis files in the cache](../../../docs/reference/shaders.md#target-selection-keeps-the-shader-analysis-files-in-the-cache).
 
 ## Open
 
 - Only the merged 1.4.1.1 copy is extracted; the base game v0 is not.
-- 1.3.0.0 on the Thor: the chapters past Forsaken City and the Qualcomm system driver were not run.
-
-## Update 1.3.0.0
-
-Update 1.3.0.0 (`v327680`) has its own `main` (`5eae657929360479457d110287a4bda5`) and its own `sdk` (`fcf93a41b08c5193a1410d262602dc62`), SDK 7.3.2, the same `sdk` build as Super Mario Odyssey's ([0100000000010000](../0100000000010000/README.md)). The profile registers it with 1.4.1.1's settings. No row is keyed by `main`'s build; the `sdk_patches.py` cuts for 1.4.1.1's `sdk` are not needed, since Celeste makes no address region. Its shader set is not 1.4.1.1's, so 1.3.0.0 stays outside `shader_versions` and its build takes the full scan.
-
-**On the AYN Thor.** Snapdragon 8 Gen 2 (Adreno 740), 16 GB, Android 13, Turnip T30 (26.3.0): built on the phone, a 1.3.0.0 save loaded (Forsaken City, three strawberries) and played at 59.5 fps, no frame over 17 ms.

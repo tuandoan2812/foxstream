@@ -1,5 +1,4 @@
 # Baba Is You (`01002CD00A51C000`)
-<!-- games table row: sdk=19.3.3 | engine=Multimedia Fusion 2 game on MP2 Games' runtime (Lua) -->
 
 Update 1.0.12 (v786432), SDK 19.3.3, on NVN (131 shaders, GLSLC programs). Modules `main` and `sdk`. A Multimedia Fusion 2 game (its splash: "made using Multimedia Fusion 2 by Clickteam") on MP2 Games' Switch runtime, with its level and editor logic in Lua files in RomFS. The standard host and rewriter run this build with no game-specific fix: no shader overrides, rewriter cuts or host changes. The profile is the NSP script's provisional one with only the shader group corrected ([What it needs](#what-it-needs)). Only this update is registered in the profile.
 
@@ -22,7 +21,7 @@ On the Mac (2026-10-29, a short gameplay check): splash, title menu, the opening
 
 ## Shaders
 
-- **Current:** 120 GLSLC outputs in `Assets.dat`, each a whole program (a vertex and a pixel shader, then a reflection section), give 131 distinct shaders (15 vertex, 116 pixel), all translated for the Mac. Read by the multi-stage GLSLC reader: [GLSLC outputs holding several stages](../../peanuts-docs/reference/shaders.md#glslc-outputs-holding-several-stages).
+- **Current:** 120 GLSLC outputs in `Assets.dat`, each a whole program (a vertex and a pixel shader, then a reflection section), give 131 distinct shaders (15 vertex, 116 pixel), all translated for the Mac. Read by the multi-stage GLSLC reader: [GLSLC outputs holding several stages](../../../docs/reference/shaders.md#glslc-outputs-holding-several-stages).
 - The prewarm list (`pso_manifest.tsv`) is empty: with about 200 draws a frame and a handful of pipelines, the first frames built theirs in the background without a draw waiting.
 
 ## Memory
@@ -31,12 +30,12 @@ On the Mac (2026-10-29, a short gameplay check): splash, title menu, the opening
 
 ## On the Mac
 
-- After the NSP script's `--platform mac` build, its printed command runs the game. A run with the window behind other windows loses focus (`oe focus state → 2`) and the display link stops presenting, so `DM_CTL` screenshots never come; `DM_PRESENT_LINK=0` keeps it presenting ([Present thread rescues a silent display link](../../peanuts-docs/reference/frame-rate.md#present-thread-rescues-a-silent-display-link)).
+- After the NSP script's `--platform mac` build, its printed command runs the game. A run with the window behind other windows loses focus (`oe focus state → 2`) and the display link stops presenting, so `DM_CTL` screenshots never come; `DM_PRESENT_LINK=0` keeps it presenting ([Present thread rescues a silent display link](../../../docs/reference/frame-rate.md#present-thread-rescues-a-silent-display-link)).
 - With a fresh save: A at about 22 s skips the splash, A again on the title menu's Continue Playing (or Start the Game) runs the opening; level 00 starts about 30 s later and is won by eight presses of Right.
 
 ## Found on this game
 
-- **GLSLC outputs holding several stages** (`glslc_program`): [shaders](../../peanuts-docs/reference/shaders.md#glslc-outputs-holding-several-stages).
+- **GLSLC outputs holding several stages** (`glslc_program`): [shaders](../../../docs/reference/shaders.md#glslc-outputs-holding-several-stages).
 
 ## Open
 

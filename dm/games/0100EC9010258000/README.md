@@ -1,5 +1,4 @@
 # Streets of Rage 4 (`0100EC9010258000`)
-<!-- games table row: sdk=9.3.1 | engine=MonoGame (C# → C++ by BRUTE) -->
 
 Update 1.0.9 (v458752), SDK 9.3.1, on NVN (127 shaders, MonoGame effects). Modules `main`, `subsdk0` (NintendoSDK_movie) and `sdk`. MonoGame for the Switch: MonoGame's and the game's C# compiled to C++ by Sickhead's BRUTE (its sources under `F:/SoR4/_Code/MonoGame/Switch/Brute/`), with a Boehm-style collector that stops threads at safepoints; Wwise sound through AudioOut; H.264 movies through the SDK's decoder into NVN textures. The profile is the NSP script's provisional one with only the shader group corrected ([What it needs](#what-it-needs)). It needed two host changes, both general: the SVC gate no longer writes below the guest's stack pointer, and `nvnCommandBufferDrawTexture` is implemented ([Found on this game](#found-on-this-game)). Only this update is registered in the profile.
 
@@ -21,7 +20,7 @@ On the Mac (2026-10-29, a short gameplay check): the publisher logos and the int
 
 ## Shaders
 
-- **Current:** 127 shaders (49 vertex, 78 pixel), all translated for the Mac: 64 from the MonoGame effects in `main` (SpriteBatch's and the engine's) and 63 from the 14 XNB effects in `shader/` (`post`, `glow`, `palettize`, `eliteshield`, …). Read as MGFX effects: [MGFX effects in MonoGame XNB files](../../peanuts-docs/reference/shaders.md#mgfx-effects-in-monogame-xnb-files).
+- **Current:** 127 shaders (49 vertex, 78 pixel), all translated for the Mac: 64 from the MonoGame effects in `main` (SpriteBatch's and the engine's) and 63 from the 14 XNB effects in `shader/` (`post`, `glow`, `palettize`, `eliteshield`, …). Read as MGFX effects: [MGFX effects in MonoGame XNB files](../../../docs/reference/shaders.md#mgfx-effects-in-monogame-xnb-files).
 - The prewarm list (`pso_manifest.tsv`) is empty: the NSP script's prebuild makes the bases of the 98 shader pairs (`shader_pairs.tsv`) before the first frame.
 
 ## Rendering
@@ -39,8 +38,8 @@ On the Mac (2026-10-29, a short gameplay check): the publisher logos and the int
 
 ## Found on this game
 
-- **SVCs leave the stack below sp untouched** (BRUTE's collector freed an array a sleeping thread still held, in two boots of three): [threads](../../peanuts-docs/reference/threads.md#svcs-leave-the-stack-below-sp-untouched).
-- **`nvnCommandBufferDrawTexture`** (black screen; then the movie frame from the wrong texture pool): [rendering](../../peanuts-docs/reference/rendering.md#nvncommandbufferdrawtexture).
+- **SVCs leave the stack below sp untouched** (BRUTE's collector freed an array a sleeping thread still held, in two boots of three): [threads](../../../docs/reference/threads.md#svcs-leave-the-stack-below-sp-untouched).
+- **`nvnCommandBufferDrawTexture`** (black screen; then the movie frame from the wrong texture pool): [rendering](../../../docs/reference/rendering.md#nvncommandbufferdrawtexture).
 
 ## Open
 
