@@ -943,6 +943,7 @@ def pack_shaders(a, g, work, out, vdir, parts=None, aoc=()):
             for fn in ('shader_map.tsv', 'shader_facts.tsv', 'shader_pairs.tsv', 'pso_pairs.tsv', 'geo_pairs.tsv'):
                 if (split_parent / fn).is_file(): shutil.copyfile(split_parent / fn, ad_game / fn)
             if not (ad_game / 'shader_pairs.tsv').is_file(): (ad_game / 'shader_pairs.tsv').write_text('', encoding='utf-8')
+            (out / '.fox_adaptive').write_text('adaptive\n', encoding='utf-8')
             env['DM_GAMES_DIR'] = str(ad_root)
             env['DM_GAMES_FIRST'] = '1'
             env['DMSH_VK_REQUIRE_ALL'] = '0'

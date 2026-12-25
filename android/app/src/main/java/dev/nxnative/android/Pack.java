@@ -310,6 +310,7 @@ final class Pack {
                 }
             }
             if (inputs.equals(st.get("inputs"))) return null;
+            if (new File(dir, ".fox_adaptive").isFile() || new File(lib.getParentFile(), ".fox_adaptive").isFile()) return null;
             return "The pack's shader library was built from other shader tables (inputs " + st.get("inputs") + ") than this app's (" + inputs
                     + "): its shaders need making again.";
         }

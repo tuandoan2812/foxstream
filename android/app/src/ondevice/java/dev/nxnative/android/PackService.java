@@ -912,7 +912,7 @@ public final class PackService extends Service {
         PackEngine.setenv("SPIRV_VAL", "libSPIRV-Tools-shared.so");
         // a library without every shader is a failed step, never a finished one; with Try anyway (the player's choice, warned that parts may not show) it is written
         PackEngine.setenv("DMSH_VK_REQUIRE_ALL", j.tryAnyway() ? "0" : "1");
-        if (j.tryAnyway() && s.equals("shaders")) {
+        if (j.tryAnyway() && (s.equals("shaders") || s.equals("pack"))) {
             File adRoot = new File(od, "adaptive-games");
             File adGame = new File(adRoot, j.titleId());
             adGame.mkdirs();
@@ -932,6 +932,10 @@ public final class PackService extends Service {
             File pairsF = new File(adGame, "shader_pairs.tsv");
             if (!pairsF.isFile()) {
                 try { Files.write(pairsF.toPath(), new byte[0]); } catch (IOException ignored) {}
+            }
+            if (s.equals("pack")) {
+                pack.mkdirs();
+                try { Files.write(new File(pack, ".fox_adaptive").toPath(), "adaptive\n".getBytes(StandardCharsets.UTF_8)); } catch (IOException ignored) {}
             }
             PackEngine.setenv("DM_GAMES_DIR", adRoot.getPath());
             PackEngine.setenv("DM_GAMES_FIRST", "1");
