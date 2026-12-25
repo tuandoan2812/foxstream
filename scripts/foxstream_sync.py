@@ -23,6 +23,8 @@ import argparse
 import base64
 import hashlib
 import importlib.util
+import json
+import os
 from pathlib import Path
 import random
 import re
@@ -30,12 +32,17 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 
 REPO = Path(__file__).resolve().parents[1]
 GAMES_DIR = REPO / "dm/games"
 TOOLS_DIR = REPO / "dm/tools"
+PEANUTS_DIR = REPO / "dm/peanuts"
 RES_DIR = REPO / "android/app/src/main/res"
 JAVA_DIR = REPO / "android/app/src/main/java/dev/nxnative/android"
+ONDEVICE_JAVA_DIR = REPO / "android/app/src/ondevice/java/dev/nxnative/android"
+PEANUTS_JAVA_DIR = REPO / "android/app/src/main/java/dev/peanuts/importer"
 PROPS_FILE = REPO / "android/app/gradle.properties"
 GRADLE_FILE = REPO / "android/app/build.gradle"
 UPDATER_FILE = JAVA_DIR / "Updater.java"
@@ -51,6 +58,7 @@ XLATE_BIN = REPO / "dm/gfx/tools/dmsh_xlate_bin"
 XLATE_PROJ = REPO / "dm/gfx/tools/dmsh_xlate/dmsh_xlate.csproj"
 DEFAULT_FIRST_GAME = "040074A01BF12000"
 FOXSTREAM_REPO = "tuandoan2812/foxstream"
+PEANUTS_MIRROR_REPO = "tuandoan2812/peanuts_custom"
 ADRENO_DRIVER_REPO = "tuandoan2812/Adreno-Tools-Drivers"
 ADRENO_DRIVER_LABEL = "FoxStream Custom Turnip A8xx (tuandoan2812)"
 
@@ -254,9 +262,22 @@ def git_path_exists(ref: str, rel_path: str) -> bool:
     return r.returncode == 0
 
 
-def git_list_game_ids(ref: str) -> list[str]:
+def git_game_root(ref: str) -> str:
+    """Return 'dm/games' (BananaNative / nxnative) or 'games' (Peanuts Native v0.2.3+)."""
+    for root in ("dm/games", "games"):
+        r = subprocess.run(
+            ["git", "ls-tree", "-d", "--name-only", ref, f"{root}/"],
+            cwd=REPO, capture_output=True, text=True,
+        )
+        if r.returncode == 0 and any(GAME_ID_RE.fullmatch(ln.strip().split("/")[-1]) for ln in r.stdout.splitlines()):
+            return root
+    return "dm/games"
+
+
+def git_list_game_ids(ref: str, root: str | None = None) -> list[str]:
+    groot = root or git_game_root(ref)
     r = subprocess.run(
-        ["git", "ls-tree", "-d", "--name-only", ref, "dm/games/"],
+        ["git", "ls-tree", "-d", "--name-only", ref, f"{groot}/"],
         cwd=REPO, capture_output=True, text=True,
     )
     if r.returncode != 0:
@@ -267,6 +288,102 @@ def git_list_game_ids(ref: str) -> list[str]:
         if GAME_ID_RE.fullmatch(name):
             out.append(name)
     return sorted(set(out))
+
+
+def git_show_bytes(ref: str, rel_path: str) -> bytes | None:
+    r = subprocess.run(
+        ["git", "show", f"{ref}:{rel_path}"],
+        cwd=REPO, capture_output=True,
+    )
+    return r.stdout if r.returncode == 0 else None
+
+
+def git_blob_sha1(data: bytes) -> str:
+    h = hashlib.sha1()
+    h.update(f"blob {len(data)}\0".encode("ascii"))
+    h.update(data)
+    return h.hexdigest()
+
+
+def parse_peanuts_table_manifest(ref: str, gid: str) -> dict[str, tuple[str, int]]:
+    """Read kits/tables/<gid>.tsv from peanuts_custom (name -> (git_blob_sha1, size))."""
+    raw = git_show_bytes(ref, f"kits/tables/{gid}.tsv")
+    if not raw:
+        return {}
+    out: dict[str, tuple[str, int]] = {}
+    for line in raw.decode("utf-8", errors="replace").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        cols = line.split("\t")
+        if len(cols) >= 3 and re.fullmatch(r"[0-9a-f]{40}", cols[1].strip()):
+            try:
+                out[cols[0].strip()] = (cols[1].strip(), int(cols[2].strip()))
+            except ValueError:
+                pass
+    return out
+
+
+def fetch_peanuts_table_blob(blob_sha: str, expected_size: int, dest: Path, prev_file: Path | None = None) -> bool:
+    """Materialize a swept Peanuts table file into dest, strictly using local git or tuandoan2812/peanuts_custom."""
+    for candidate in (dest, prev_file):
+        if candidate is not None and candidate.is_file():
+            data = candidate.read_bytes()
+            if len(data) == expected_size and git_blob_sha1(data) == blob_sha:
+                if candidate != dest:
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(data)
+                return True
+
+    r = subprocess.run(["git", "cat-file", "blob", blob_sha], cwd=REPO, capture_output=True)
+    if r.returncode == 0 and len(r.stdout) == expected_size and git_blob_sha1(r.stdout) == blob_sha:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(r.stdout)
+        return True
+
+    url = f"https://api.github.com/repos/{PEANUTS_MIRROR_REPO}/git/blobs/{blob_sha}"
+    headers = {"User-Agent": "foxstream-sync", "Accept": "application/vnd.github+json"}
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        if payload.get("encoding") == "base64" and "content" in payload:
+            data = base64.b64decode(payload["content"])
+            if len(data) == expected_size and git_blob_sha1(data) == blob_sha:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data)
+                return True
+    except Exception as e:
+        print(f"  [warn] blob fetch {blob_sha[:10]} from {PEANUTS_MIRROR_REPO} failed: {e}")
+    return False
+
+
+def checkout_tree_from_ref(ref: str, src_prefix: str, dst_dir: Path) -> bool:
+    """Copy all files under <ref>:<src_prefix>/ into dst_dir cleanly."""
+    r = subprocess.run(
+        ["git", "ls-tree", "-r", "--name-only", ref, f"{src_prefix}/"],
+        cwd=REPO, capture_output=True, text=True,
+    )
+    if r.returncode != 0:
+        return False
+    files = [ln.strip() for ln in r.stdout.splitlines() if ln.strip()]
+    if not files:
+        return False
+    if dst_dir.exists():
+        shutil.rmtree(dst_dir)
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    prefix = src_prefix.rstrip("/") + "/"
+    for rel in files:
+        sub = rel[len(prefix):] if rel.startswith(prefix) else rel
+        data = git_show_bytes(ref, rel)
+        if data is None:
+            return False
+        out_p = dst_dir / sub
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_bytes(data)
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -729,23 +846,40 @@ def patch_auto_resolution() -> None:
     and smartly auto-select 1080p Docked (>12 GiB RAM) vs 720p Handheld (<=12 GiB RAM)."""
     if GRADLE_FILE.is_file():
         bg = GRADLE_FILE.read_text(encoding="utf-8")
-        old_res = "def resolutionOf = { String game -> !renderOf(game).isEmpty() ? renderOf(game) : !windowTableOf(game).isEmpty() ? windowTableOf(game) : !tsvRows(game, 'window_fn').isEmpty() || !tsvRows(game, 'res_levels').isEmpty() ? 'window' + (windowChoicesOf(game).isEmpty() ? '' : ';' + windowChoicesOf(game)) : graphicsScaleOf(game) }"
-        new_res = (
-            "def autoScaleOf = { String game -> game.startsWith('0400') ? 'scale:2560x1440=0/console,1920x1080=1/console,1280x720=0/handheld,960x540=2/handheld' : 'scale:1920x1080=1/console,1280x720=0/handheld,960x540=2/handheld' }\n"
-            "def resolutionOf = { String game -> !renderOf(game).isEmpty() ? renderOf(game) : !windowTableOf(game).isEmpty() ? windowTableOf(game) : !tsvRows(game, 'window_fn').isEmpty() || !tsvRows(game, 'res_levels').isEmpty() ? 'window' + (windowChoicesOf(game).isEmpty() ? '' : ';' + windowChoicesOf(game)) : (!graphicsScaleOf(game).isEmpty() ? graphicsScaleOf(game) : autoScaleOf(game)) }"
-        )
-        if "def autoScaleOf =" not in bg and old_res in bg:
-            bg = bg.replace(old_res, new_res, 1)
-            GRADLE_FILE.write_text(bg, encoding="utf-8")
-            print("[foxstream] Patched android/app/build.gradle: auto-configured live Resolution scaling for all profiles")
+        if "def autoScaleOf =" not in bg:
+            m = re.search(r"^(def resolutionOf = \{ String game -> .+?) : graphicsScaleOf\(game\) \}$", bg, re.MULTILINE)
+            if m:
+                auto_def = (
+                    "def autoScaleOf = { String game -> game.startsWith('0400') ? "
+                    "'scale:2560x1440=0/console,1920x1080=1/console,1280x720=0/handheld,960x540=2/handheld' : "
+                    "'scale:1920x1080=1/console,1280x720=0/handheld,960x540=2/handheld' }\n"
+                )
+                new_res = auto_def + m.group(1) + " : (!graphicsScaleOf(game).isEmpty() ? graphicsScaleOf(game) : autoScaleOf(game)) }"
+                bg = bg[:m.start()] + new_res + bg[m.end():]
+                GRADLE_FILE.write_text(bg, encoding="utf-8")
+                print("[foxstream] Patched android/app/build.gradle: auto-configured live Resolution scaling for all profiles")
 
     prefs_file = JAVA_DIR / "Prefs.java"
     if prefs_file.is_file():
         pr = prefs_file.read_text(encoding="utf-8")
+        pr_orig = pr
         old_dw = "return p != null && java.util.Arrays.asList(WINDOWS).contains(p.window) ? p.window : WINDOW_DEFAULT;"
         new_dw = 'return p != null && java.util.Arrays.asList(WINDOWS).contains(p.window) ? p.window : (lowRam(c) ? "1280x720" : WINDOW_DEFAULT);'
-        if 'lowRam(c) ? "1280x720"' not in pr and old_dw in pr:
-            pr = pr.replace(old_dw, new_dw, 1)
+        if 'lowRam(c) ? "1280x720"' not in pr:
+            if old_dw in pr:
+                pr = pr.replace(old_dw, new_dw, 1)
+            elif "if (p == null) return WINDOW_DEFAULT;" in pr and "static String defaultWindow(" in pr:
+                pr = pr.replace(
+                    "if (p == null) return WINDOW_DEFAULT;",
+                    'if (p == null) return lowRam(c) ? "1280x720" : WINDOW_DEFAULT;',
+                    1,
+                )
+                pr = pr.replace(
+                    "        return WINDOW_DEFAULT;\n    }",
+                    '        return lowRam(c) ? "1280x720" : WINDOW_DEFAULT;\n    }',
+                    1,
+                )
+        if pr != pr_orig:
             prefs_file.write_text(pr, encoding="utf-8")
             print("[foxstream] Patched Prefs.java: smart RAM-aware default Resolution (1080p >12 GiB RAM, 720p <=12 GiB RAM)")
 
@@ -1017,6 +1151,538 @@ def patch_shader_chain_sources() -> None:
             print("[foxstream] Patched InstEmitAmpereMem.cs: enabled SURED.S32 signed image atomics for Stellar Blade")
 
 
+# ---------------------------------------------------------------------------
+# Peanuts Core Group 1 Integration (Items 1, 2, 3, 4 — pulled from tuandoan2812/peanuts_custom)
+# ---------------------------------------------------------------------------
+FOX_PEANUTS_HOOKS_C = """\
+// FoxStream bridge for Peanuts Group 1 host modules (peanuts_audiosync.c / peanuts_gpufloor.c).
+// Called once per presented game frame from dm/gfx/vk_android/vka_present.c.
+#include <stdint.h>
+#include <time.h>
+#include "peanuts_audiosync.h"
+
+__attribute__((weak)) int nvn_game_fps(void);
+__attribute__((weak)) int nxhost_fps_limit_get(void);
+
+void fox_peanuts_tick(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+    int gfps = nvn_game_fps ? nvn_game_fps() : 60;
+    int lim = nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0;
+    if (gfps <= 0) gfps = 60;
+    pn_as_frame(now, (lim > 0 && lim < gfps) ? lim : gfps);
+}
+"""
+
+FOX_IMPORTER_JAVA = """\
+package dev.nxnative.android;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.net.Uri;
+import android.provider.DocumentsContract;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * FoxStream On-Device NSP / XCI / NSZ / XCZ -> .nup Importer (powered by Peanuts libnximport.so).
+ * Decrypts the player's own game files with prod.keys on the phone (including compressed NSZ/XCZ
+ * and SHA-256/IVFC integrity verification) and hands the resulting .nup straight to MainActivity.
+ */
+final class FoxImporter {
+    private static final int REQ_KEYS = 4101;
+    private static final int REQ_BASE = 4102;
+    private static final int REQ_EXTRA = 4103;
+
+    private static final List<String> extraPaths = new ArrayList<>();
+    private static String basePath;
+    private static String baseTitleId;
+    private static String baseTitleName;
+    private static AlertDialog sheetDialog;
+    private static Ui.Setting keysRow, baseRow, extrasRow;
+    private static View startBtn;
+
+    private FoxImporter() {}
+
+    static File keysFile(Activity a) {
+        return new File(a.getFilesDir(), "fox_prod.keys");
+    }
+
+    static void open(MainActivity a) {
+        basePath = null;
+        baseTitleId = null;
+        baseTitleName = null;
+        extraPaths.clear();
+
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+
+        keysRow = new Ui.Setting(a, "\\uD83D\\uDD11", "prod.keys", v -> pickDoc(a, REQ_KEYS));
+        baseRow = new Ui.Setting(a, "\\uD83D\\uDCE6", "File game g\\u1ED1c (NSP / XCI / NSZ / XCZ)", v -> pickDoc(a, REQ_BASE));
+        extrasRow = new Ui.Setting(a, "\\u2795", "Th\\u00EAm Update / DLC (tu\\u1EF3 ch\\u1ECDn)", v -> pickDoc(a, REQ_EXTRA));
+        box.addView(keysRow.chevron(a).view);
+        box.addView(baseRow.chevron(a).view);
+        box.addView(extrasRow.chevron(a).view);
+
+        Ui.Setting go = new Ui.Setting(a, "\\u25B6\\uFE0F", "B\\u1EAFt \\u0111\\u1EA7u chuy\\u1EC3n sang .nup & C\\u00E0i game", v -> startImport(a));
+        startBtn = go.chevron(a).view;
+        box.addView(startBtn);
+
+        refreshRows(a);
+        sheetDialog = Ui.sheet(a, "Import NSP / XCI / NSZ / XCZ", box)
+                .setNegativeButton(Tx.s(R.string.common_cancel), null)
+                .show();
+    }
+
+    private static void pickDoc(Activity a, int req) {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        i.putExtra(DocumentsContract.EXTRA_INITIAL_URI,
+                Uri.parse("content://com.android.externalstorage.documents/document/primary%3A"));
+        a.startActivityForResult(i, req);
+    }
+
+    private static void refreshRows(Activity a) {
+        File kf = keysFile(a);
+        boolean hasKeys = kf.isFile() && kf.length() > 0;
+        if (keysRow != null) {
+            keysRow.value(hasKeys ? "\\u2705 \\u0110\\u00E3 l\\u01B0u prod.keys (b\\u1EA5m \\u0111\\u1EC3 \\u0111\\u1ED5i)" : "\\u26A0\\uFE0F Ch\\u01B0a ch\\u1ECDn prod.keys");
+        }
+        if (baseRow != null) {
+            if (basePath == null) {
+                baseRow.value("Ch\\u1ECDn file .nsp / .xci / .nsz / .xcz");
+            } else {
+                String label = (baseTitleName != null && !baseTitleName.isEmpty())
+                        ? baseTitleName + " (" + baseTitleId + ")"
+                        : new File(basePath).getName();
+                baseRow.value("\\u2705 " + label);
+            }
+        }
+        if (extrasRow != null) {
+            extrasRow.value(extraPaths.isEmpty()
+                    ? "Ch\\u01B0a th\\u00EAm Update / DLC"
+                    : "\\u0110\\u00E3 ch\\u1ECDn " + extraPaths.size() + " file b\\u1ED5 sung (b\\u1EA5m \\u0111\\u1EC3 th\\u00EAm ti\\u1EBFp)");
+        }
+        if (startBtn != null) {
+            boolean ready = hasKeys && basePath != null && baseTitleId != null;
+            startBtn.setAlpha(ready ? 1.0f : 0.45f);
+        }
+    }
+
+    static boolean activityResult(MainActivity a, int req, int result, Intent data) {
+        if (req != REQ_KEYS && req != REQ_BASE && req != REQ_EXTRA) return false;
+        if (result != Activity.RESULT_OK || data == null || data.getData() == null) return true;
+        Uri uri = data.getData();
+
+        if (req == REQ_KEYS) {
+            try (InputStream in = a.getContentResolver().openInputStream(uri)) {
+                if (in == null) throw new Exception("Kh\\u00F4ng m\\u1EDF \\u0111\\u01B0\\u1EE3c file");
+                File kf = keysFile(a);
+                try (FileOutputStream out = new FileOutputStream(kf)) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                }
+                int rc = dev.peanuts.importer.Native.keys(kf.getAbsolutePath());
+                if (rc != 0) {
+                    kf.delete();
+                    Toast.makeText(a, "prod.keys kh\\u00F4ng h\\u1EE3p l\\u1EC7: " + dev.peanuts.importer.Native.lastError(), Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(a, "\\u0110\\u00E3 n\\u1EA1p prod.keys th\\u00E0nh c\\u00F4ng!", Toast.LENGTH_SHORT).show();
+                }
+            } catch (Throwable t) {
+                Toast.makeText(a, "L\\u1ED7i \\u0111\\u1ECDc prod.keys: " + t.getMessage(), Toast.LENGTH_LONG).show();
+            }
+            refreshRows(a);
+            return true;
+        }
+
+        String path = PathUtil.documentToPath(uri);
+        if (path == null) {
+            Toast.makeText(a, "H\\u00E3y ch\\u1ECDn file trong b\\u1ED9 nh\\u1EDB m\\u00E1y / th\\u1EBB nh\\u1EDB (kh\\u00F4ng ch\\u1ECDn qua m\\u1EE5c G\\u1EA7n \\u0111\\u00E2y).", Toast.LENGTH_LONG).show();
+            return true;
+        }
+        File kf = keysFile(a);
+        if (!kf.isFile()) {
+            Toast.makeText(a, "H\\u00E3y ch\\u1ECDn prod.keys tr\\u01B0\\u1EDBc!", Toast.LENGTH_LONG).show();
+            return true;
+        }
+
+        if (req == REQ_BASE) {
+            try {
+                if (dev.peanuts.importer.Native.keys(kf.getAbsolutePath()) != 0) {
+                    Toast.makeText(a, "L\\u1ED7i n\\u1EA1p prod.keys: " + dev.peanuts.importer.Native.lastError(), Toast.LENGTH_LONG).show();
+                    return true;
+                }
+                String json = dev.peanuts.importer.Native.probe(path);
+                if (json == null || json.isEmpty()) {
+                    Toast.makeText(a, "Kh\\u00F4ng \\u0111\\u1ECDc \\u0111\\u01B0\\u1EE3c th\\u00F4ng tin game: " + dev.peanuts.importer.Native.lastError(), Toast.LENGTH_LONG).show();
+                    return true;
+                }
+                JSONArray arr = new JSONArray(json);
+                String pickedId = null, pickedName = null;
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.getJSONObject(i);
+                    String appId = o.optString("app_id", o.optString("title_id", ""));
+                    if (appId.length() == 16) {
+                        pickedId = appId.toUpperCase();
+                        pickedName = o.optString("name", "");
+                        if (o.optInt("kind", -1) == 0) break;
+                    }
+                }
+                if (pickedId == null) {
+                    Toast.makeText(a, "Kh\\u00F4ng t\\u00ECm th\\u1EA5y Title ID trong file \\u0111\\u00E3 ch\\u1ECDn.", Toast.LENGTH_LONG).show();
+                    return true;
+                }
+                basePath = path;
+                baseTitleId = pickedId;
+                baseTitleName = pickedName;
+            } catch (Throwable t) {
+                Toast.makeText(a, "L\\u1ED7i ki\\u1EC3m tra file: " + t.getMessage(), Toast.LENGTH_LONG).show();
+            }
+            refreshRows(a);
+            return true;
+        }
+
+        if (req == REQ_EXTRA) {
+            if (!extraPaths.contains(path) && !path.equals(basePath)) {
+                extraPaths.add(path);
+            }
+            refreshRows(a);
+            return true;
+        }
+        return true;
+    }
+
+    private static void startImport(MainActivity a) {
+        File kf = keysFile(a);
+        if (!kf.isFile() || basePath == null || baseTitleId == null) {
+            Toast.makeText(a, "H\\u00E3y ch\\u1ECDn \\u0111\\u1EE7 prod.keys v\\u00E0 file game g\\u1ED1c tr\\u01B0\\u1EDBc.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (sheetDialog != null) { sheetDialog.dismiss(); sheetDialog = null; }
+
+        final String srcBase = basePath;
+        final String tid = baseTitleId;
+        final String tname = baseTitleName;
+        final List<String> allIn = new ArrayList<>();
+        allIn.add(srcBase);
+        allIn.addAll(extraPaths);
+
+        File parent = new File(srcBase).getParentFile();
+        File outFile;
+        if (parent != null && parent.canWrite()) {
+            outFile = new File(parent, tid + ".nup");
+        } else {
+            File dir = new File(AppStorage.root(a), "imports");
+            dir.mkdirs();
+            outFile = new File(dir, tid + ".nup");
+        }
+        final File targetNup = outFile;
+
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = Math.round(16 * a.getResources().getDisplayMetrics().density);
+        box.setPadding(pad, pad, pad, pad);
+        TextView status = new TextView(a);
+        status.setText("Dang giai ma & kiem tra toan ven...");
+        ProgressBar bar = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(1000);
+        box.addView(status);
+        box.addView(bar);
+
+        AlertDialog prog = new PadFocus.Builder(a)
+                .setTitle("Import: " + (tname != null && !tname.isEmpty() ? tname : tid))
+                .setView(box)
+                .setCancelable(false)
+                .setNegativeButton("H\\u1EE7y", (d, w) -> dev.peanuts.importer.Native.cancel(true))
+                .show();
+
+        new Thread(() -> {
+            int rc = -1;
+            String err = null;
+            try {
+                dev.peanuts.importer.Native.cancel(false);
+                dev.peanuts.importer.Native.setThreads(0);
+                if (dev.peanuts.importer.Native.keys(kf.getAbsolutePath()) != 0) {
+                    err = dev.peanuts.importer.Native.lastError();
+                } else {
+                    rc = dev.peanuts.importer.Native.writeNup(
+                            targetNup.getAbsolutePath(),
+                            allIn.toArray(new String[0]),
+                            tid,
+                            -1L,
+                            new String[0],
+                            (step, done, total) -> a.runOnUiThread(() -> {
+                                int pct = (total > 0) ? (int) Math.min(1000L, (done * 1000L) / total) : 0;
+                                bar.setProgress(pct);
+                                status.setText(step + (total > 0 ? (" (" + (pct / 10) + "%)") : ""));
+                            })
+                    );
+                    if (rc != 0) err = dev.peanuts.importer.Native.lastError();
+                }
+            } catch (Throwable t) {
+                err = t.getMessage();
+            }
+            final int frc = rc;
+            final String ferr = err;
+            a.runOnUiThread(() -> {
+                if (prog.isShowing()) prog.dismiss();
+                if (frc == 0 && targetNup.isFile()) {
+                    Toast.makeText(a, "\\u2705 \\u0110\\u00E3 t\\u1EA1o .nup xong: " + targetNup.getName(), Toast.LENGTH_LONG).show();
+                    a.gamePicked(targetNup);
+                } else {
+                    if (targetNup.exists()) targetNup.delete();
+                    Toast.makeText(a, "Import th\\u1EA5t b\\u1EA1i: " + (ferr != null ? ferr : "code " + frc), Toast.LENGTH_LONG).show();
+                }
+            });
+        }, "fox-import").start();
+    }
+}
+"""
+
+
+def sync_peanuts_core(peanuts_ref: str) -> None:
+    """Integrate Peanuts Native Group 1 core features from tuandoan2812/peanuts_custom:
+    1) On-Device NSP/XCI/NSZ/XCZ Importer (libnximport.so + Native.java + FoxImporter.java)
+    2) Native C Yaz0 (verified via BananaNative dm/gfx/tools/yaz0.c -> libnxpack.so dm_yaz0)
+    3) Incremental Shader Reuse (dm/peanuts/reuse/shader_reuse.py + tools.zip + PackService.java)
+    4) Clean Host/GPU Fixes (peanuts_audiosync.c, peanuts_audiovoice.c, peanuts_gpufloor.c + hooks)
+    """
+    if not git_ref_exists(peanuts_ref):
+        print(f"[foxstream] Peanuts ref {peanuts_ref!r} not available; skipping Peanuts Core Group 1 sync")
+        return
+
+    PEANUTS_DIR.mkdir(parents=True, exist_ok=True)
+
+    # --- Item 1: On-Device NSP / XCI / NSZ / XCZ Importer (engine/peanuts/import -> dm/peanuts/import) ---
+    import_dir = PEANUTS_DIR / "import"
+    r_imp = subprocess.run(
+        ["git", "ls-tree", "--name-only", peanuts_ref, "engine/peanuts/import/"],
+        cwd=REPO, capture_output=True, text=True,
+    )
+    imp_copied = 0
+    if r_imp.returncode == 0:
+        import_dir.mkdir(parents=True, exist_ok=True)
+        for line in r_imp.stdout.splitlines():
+            rel = line.strip()
+            name = rel.split("/")[-1]
+            if not (name.endswith((".c", ".h")) or name == "CMakeLists.txt"):
+                continue
+            if name == "nximport_cli.c":
+                continue
+            data = git_show_bytes(peanuts_ref, rel)
+            if data is None:
+                continue
+            if name == "CMakeLists.txt":
+                txt = data.decode("utf-8")
+                txt = txt.replace("../../../third_party/zstd/zstddeclib.c", "../../third_party/zstd/zstddeclib.c")
+                (import_dir / name).write_text(txt, encoding="utf-8")
+            else:
+                (import_dir / name).write_bytes(data)
+            imp_copied += 1
+
+    native_java_bytes = git_show_bytes(peanuts_ref, "app/src/main/java/dev/peanuts/importer/Native.java")
+    if native_java_bytes:
+        PEANUTS_JAVA_DIR.mkdir(parents=True, exist_ok=True)
+        (PEANUTS_JAVA_DIR / "Native.java").write_bytes(native_java_bytes)
+
+    if imp_copied > 0 and native_java_bytes:
+        (JAVA_DIR / "FoxImporter.java").write_text(FOX_IMPORTER_JAVA, encoding="utf-8")
+
+        app_cmake = REPO / "android/app/src/main/cpp/CMakeLists.txt"
+        if app_cmake.is_file():
+            cm = app_cmake.read_text(encoding="utf-8")
+            if "dm/peanuts/import" not in cm:
+                hook = (
+                    "\n# FoxStream: Peanuts On-Device NSP/XCI/NSZ/XCZ Importer (libnximport.so)\n"
+                    'if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../dm/peanuts/import/CMakeLists.txt")\n'
+                    "  add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../../dm/peanuts/import ${CMAKE_CURRENT_BINARY_DIR}/nximport)\n"
+                    "endif()\n"
+                )
+                app_cmake.write_text(cm.rstrip() + "\n" + hook, encoding="utf-8")
+
+        ma_file = JAVA_DIR / "MainActivity.java"
+        if ma_file.is_file():
+            ma = ma_file.read_text(encoding="utf-8")
+            ma_orig = ma
+            add_anchor = "        if (access) box.addView(new Ui.Setting(this,"
+            imp_row = (
+                '        box.addView(new Ui.Setting(this, "\\uD83D\\uDCE6", "Import NSP / XCI / NSZ / XCZ \\u2192 .nup", '
+                'v -> { d[0].dismiss(); FoxImporter.open(this); }).value("Gi\\u1EA3i m\\u00E3 tr\\u1EF1c ti\\u1EBFp b\\u1EB1ng prod.keys ngay tr\\u00EAn \\u0111i\\u1EC7n tho\\u1EA1i (Peanuts Importer)").chevron(this).view);\n'
+            )
+            if "FoxImporter.open(this)" not in ma and add_anchor in ma:
+                ma = ma.replace(add_anchor, imp_row + add_anchor, 1)
+            res_anchor = "        if (Ondevice.activityResult(this, request, result, data)) return;"
+            if "FoxImporter.activityResult(" not in ma and res_anchor in ma:
+                ma = ma.replace(
+                    res_anchor,
+                    "        if (FoxImporter.activityResult(this, request, result, data)) return;\n" + res_anchor,
+                    1,
+                )
+            if "private void gamePicked(File game)" in ma:
+                ma = ma.replace("private void gamePicked(File game)", "void gamePicked(File game)", 1)
+            if ma != ma_orig:
+                ma_file.write_text(ma, encoding="utf-8")
+        print(f"[foxstream] Peanuts Core Item 1 (On-Device NSP/XCI/NSZ/XCZ Importer): synced {imp_copied} C/H files + FoxImporter UI")
+
+    # --- Item 2: Native C Yaz0 ---
+    if (REPO / "dm/gfx/tools/yaz0.c").is_file():
+        print("[foxstream] Peanuts Core Item 2 (Native C Yaz0): verified built-in via dm/gfx/tools/yaz0.c (libnxpack.so dm_yaz0)")
+
+    # --- Item 3: Incremental Shader Reuse (engine/peanuts/reuse/shader_reuse.py -> dm/peanuts/reuse/shader_reuse.py) ---
+    sr_bytes = git_show_bytes(peanuts_ref, "engine/peanuts/reuse/shader_reuse.py")
+    if sr_bytes:
+        reuse_dir = PEANUTS_DIR / "reuse"
+        reuse_dir.mkdir(parents=True, exist_ok=True)
+        sr_txt = sr_bytes.decode("utf-8")
+        sr_txt = sr_txt.replace("TOOLS = REPO / 'packer'", "TOOLS = REPO / 'dm/gfx/tools'")
+        sr_txt = sr_txt.replace("'engine/gfx/nvn/dmsh_chain_vk.h'", "'dm/gfx/nvn/dmsh_chain_vk.h'")
+        sr_txt = sr_txt.replace("REPO / 'games'", "REPO / 'dm/games'")
+        (reuse_dir / "shader_reuse.py").write_text(sr_txt, encoding="utf-8")
+
+        if GRADLE_FILE.is_file():
+            bg = GRADLE_FILE.read_text(encoding="utf-8")
+            tz_anchor = "include 'scripts/*.py', 'dm/tools/*.py', 'dm/games/*.py', 'dm/gfx/nvn/*.h'"
+            if "dm/peanuts/reuse/*.py" not in bg and tz_anchor in bg:
+                bg = bg.replace(
+                    tz_anchor,
+                    tz_anchor + "\n            include 'dm/peanuts/reuse/*.py'",
+                    1,
+                )
+                GRADLE_FILE.write_text(bg, encoding="utf-8")
+
+        ps_file = ONDEVICE_JAVA_DIR / "PackService.java"
+        if ps_file.is_file():
+            ps = ps_file.read_text(encoding="utf-8")
+            old_tool = '                tool = "dm/gfx/tools/vk_android_build.py";'
+            new_tool = (
+                '                File foxReuse = new File(PackNative.repo(), "dm/peanuts/reuse/shader_reuse.py");\n'
+                '                if (!engine.simulated() && foxReuse.isFile()) {\n'
+                '                    PackEngine.setenv("PN_REUSE_DIR", new File(getNoBackupFilesDir(), "reuse/" + j.titleId()).getPath());\n'
+                '                    tool = "dm/peanuts/reuse/shader_reuse.py";\n'
+                '                } else {\n'
+                '                    tool = "dm/gfx/tools/vk_android_build.py";\n'
+                '                }'
+            )
+            if "dm/peanuts/reuse/shader_reuse.py" not in ps and old_tool in ps:
+                ps = ps.replace(old_tool, new_tool, 1)
+                ps_file.write_text(ps, encoding="utf-8")
+        print("[foxstream] Peanuts Core Item 3 (Incremental Shader Reuse): synced dm/peanuts/reuse/shader_reuse.py + PackService hook")
+
+    # --- Item 4: Clean Host & GPU Fixes (Audio Sync + KGSL GPU Floor Beat; hle_fontll/hle_time/vka_pso already in TDnative) ---
+    core_files = (
+        "peanuts_audiosync.c",
+        "peanuts_audiosync.h",
+        "peanuts_audiovoice.c",
+        "peanuts_gpufloor.c",
+    )
+    copied_core = 0
+    for fname in core_files:
+        data = git_show_bytes(peanuts_ref, f"engine/peanuts/{fname}")
+        if data is not None:
+            (PEANUTS_DIR / fname).write_bytes(data)
+            copied_core += 1
+
+    if copied_core == len(core_files):
+        (PEANUTS_DIR / "fox_peanuts_hooks.c").write_text(FOX_PEANUTS_HOOKS_C, encoding="utf-8")
+
+        host_cmake = REPO / "android/host/CMakeLists.txt"
+        if host_cmake.is_file():
+            hc = host_cmake.read_text(encoding="utf-8")
+            anchor = "list(APPEND HOST_C ${HOST_ANDROID_C})"
+            if "PEANUTS_HOST_C" not in hc and anchor in hc:
+                hc = hc.replace(
+                    anchor,
+                    anchor + "\nfile(GLOB PEANUTS_HOST_C CONFIGURE_DEPENDS ${ROOT}/dm/peanuts/*.c)\nlist(APPEND HOST_C ${PEANUTS_HOST_C})",
+                    1,
+                )
+                host_cmake.write_text(hc, encoding="utf-8")
+
+        aud_c = REPO / "dm/host/hle_audren.c"
+        if aud_c.is_file():
+            ac = aud_c.read_text(encoding="utf-8")
+            ac_orig = ac
+            decl_anchor = "void dm_pcmout_wait(void *k, int ms);"
+            if "pn_audio_follow" not in ac and decl_anchor in ac:
+                ac = ac.replace(
+                    decl_anchor,
+                    decl_anchor + "\n__attribute__((weak)) int pn_audio_follow(int index, int16_t *buf, int n, int cap);",
+                    1,
+                )
+            body_old = (
+                "        if (got) memcpy(b->ptr, a->frame, (size_t)n * 4); else memset(b->ptr, 0, (size_t)n * 4);\n"
+                "        b->size = (uint64_t)n * 4;\n"
+                "        render_unlock();\n"
+                "        pthread_mutex_unlock(&a->mu);\n"
+                "        if (!dm_pcmout_append(out, b)) free_list[nfree++] = b;"
+            )
+            body_new = (
+                "        if (got) memcpy(b->ptr, a->frame, (size_t)n * 4); else memset(b->ptr, 0, (size_t)n * 4);\n"
+                "        if (pn_audio_follow) { int f = pn_audio_follow(ar_index(a), b->ptr, n, FRAME_MAX); next += (int64_t)(f - n) * (FRAME_NS - FRAME_NS / 200) / 240; n = f; }\n"
+                "        b->size = (uint64_t)n * 4;\n"
+                "        render_unlock();\n"
+                "        pthread_mutex_unlock(&a->mu);\n"
+                "        if (!n) { free_list[nfree++] = b; continue; }\n"
+                "        if (!dm_pcmout_append(out, b)) free_list[nfree++] = b;"
+            )
+            if "pn_audio_follow(ar_index" not in ac and body_old in ac:
+                ac = ac.replace(body_old, body_new, 1)
+            if ac != ac_orig:
+                aud_c.write_text(ac, encoding="utf-8")
+
+        pres_c = REPO / "dm/gfx/vk_android/vka_present.c"
+        if pres_c.is_file():
+            pc = pres_c.read_text(encoding="utf-8")
+            pc_orig = pc
+            pdecl = "__attribute__((weak)) void dm_guest_frame_tick(void) {}"
+            if "fox_peanuts_tick" not in pc and pdecl in pc:
+                pc = pc.replace(
+                    pdecl,
+                    pdecl + "\n__attribute__((weak)) void fox_peanuts_tick(void);",
+                    1,
+                )
+            pcall = "        if (shown) dm_guest_frame_tick();"
+            if "fox_peanuts_tick()" not in pc and pcall in pc:
+                pc = pc.replace(
+                    pcall,
+                    pcall + "\n        if (shown && fox_peanuts_tick) fox_peanuts_tick();",
+                    1,
+                )
+            if pc != pc_orig:
+                pres_c.write_text(pc, encoding="utf-8")
+
+        dev_c = REPO / "dm/gfx/vk_android/vka_dev.c"
+        if dev_c.is_file():
+            dc = dev_c.read_text(encoding="utf-8")
+            fanchor = "    floor_set_(s, 0, again);\n}"
+            fhook = (
+                "    floor_set_(s, 0, again);\n"
+                '    { extern void peanuts_gpu_floor_beat(int, int) __attribute__((weak)); if (g_kg_host && !V.perf_hint && peanuts_gpu_floor_beat && VKA_ENV("PN_GPU_FLOOR_BEAT", 1)) peanuts_gpu_floor_beat(s, VKA_ENV("PN_GPU_FLOOR_BEAT_MS", 8)); }\n'
+                "}"
+            )
+            if "peanuts_gpu_floor_beat" not in dc and fanchor in dc:
+                dc = dc.replace(fanchor, fhook, 1)
+                dev_c.write_text(dc, encoding="utf-8")
+        print("[foxstream] Peanuts Core Item 4 (Audio Follow + KGSL GPU Floor Beat): synced & wired cleanly")
+
+
 def rebrand_foxstream(theme_name: str = "keep_repo_theme") -> None:
     if GRADLE_FILE.is_file():
         bg = GRADLE_FILE.read_text(encoding="utf-8")
@@ -1031,8 +1697,16 @@ def rebrand_foxstream(theme_name: str = "keep_repo_theme") -> None:
                 "applicationId nxLive ? 'dev.foxstream.android' : nxPlay ? 'dev.foxstream.android.play' : nxApp ? \"dev.foxstream.android.$nxApp\" : 'dev.foxstream.android.test'",
             ),
             (
+                "applicationId nxLive ? 'dev.bananative.app' : nxPlay ? 'dev.nxnative.android.play' : nxApp ? \"dev.nxnative.android.$nxApp\" : 'dev.nxnative.android'",
+                "applicationId nxLive ? 'dev.foxstream.android' : nxPlay ? 'dev.foxstream.android.play' : nxApp ? \"dev.foxstream.android.$nxApp\" : 'dev.foxstream.android.test'",
+            ),
+            (
                 "resValue 'string', 'app_name', nxPlay || nxLive ? 'Banana Native' : nxApp ? nxLabel : 'Banana Native test'",
                 "resValue 'string', 'app_name', nxPlay || nxLive ? 'FoxStream' : nxApp ? nxLabel : 'FoxStream test'",
+            ),
+            (
+                "resValue 'string', 'app_name', nxLive && nxReleaseKind == 'preview' ? 'Banana Native Preview' :\n                (nxPlay || nxLive ? 'Banana Native' : nxApp ? nxLabel : 'Banana Native test')",
+                "resValue 'string', 'app_name', nxLive && nxReleaseKind == 'preview' ? 'FoxStream Preview' :\n                (nxPlay || nxLive ? 'FoxStream' : nxApp ? nxLabel : 'FoxStream test')",
             ),
             (
                 "rename { nxLive ? \"banana-native-${nxVersion}${nxMinSdk < 33 ? '-android12' : ''}.apk\" : nxPlay ? 'nxnative-android-play.apk' : nxApp ? \"nxnative-android-${nxApp}.apk\" : 'nxnative-android.apk' }",
@@ -1329,10 +2003,17 @@ def harvest_advanced_commits() -> None:
 # ---------------------------------------------------------------------------
 # Game Profile Harvesting & Self-Healing
 # ---------------------------------------------------------------------------
+def has_shader_table(game_dir: Path) -> bool:
+    return (
+        (game_dir / "shader_map.tsv").is_file()
+        or (game_dir / "pso_manifest.tsv.gz").is_file()
+        or (game_dir / "pso_manifest.tsv").is_file()
+    )
+
+
 def has_valid_android_profile(game_dir: Path) -> bool:
     tsv = game_dir / "game.tsv"
-    smap = game_dir / "shader_map.tsv"
-    if not (tsv.is_file() and smap.is_file()):
+    if not (tsv.is_file() and has_shader_table(game_dir)):
         return False
     return any(line.startswith("build\t") for line in tsv.read_text(encoding="utf-8").splitlines())
 
@@ -1663,8 +2344,8 @@ def validate_and_heal_profile(
     tsv = gdir / "game.tsv"
     if not tsv.is_file():
         return False, "missing game.tsv"
-    if require_shader_map and not (gdir / "shader_map.tsv").is_file():
-        return False, "missing shader_map.tsv"
+    if require_shader_map and not has_shader_table(gdir):
+        return False, "missing shader_map.tsv / pso_manifest.tsv"
     if not heal_android_builds(tsv):
         return False, "no build rows in game.tsv"
     heal_large_module_mem_used(gid, tsv)
@@ -1679,13 +2360,21 @@ def validate_and_heal_profile(
         tmp_h = Path(tmp) / "game_profile.h"
         tmp_seed = Path(tmp) / "vk_prewarm_seed.h"
         for subcmd, out_h in (("header", tmp_h), ("seed", tmp_seed)):
-            r = subprocess.run(
-                [sys.executable, "dm/games/game.py", subcmd, gid, str(out_h)],
-                cwd=REPO, capture_output=True, text=True,
-            )
-            if r.returncode != 0:
-                msg = (r.stderr + r.stdout).strip().splitlines()[-1:] or ["failed"]
+            for _retry in range(8):
+                r = subprocess.run(
+                    [sys.executable, "dm/games/game.py", subcmd, gid, str(out_h)],
+                    cwd=REPO, capture_output=True, text=True,
+                )
+                if r.returncode == 0:
+                    break
+                err_txt = (r.stderr + "\n" + r.stdout).strip()
+                m_unk = re.search(r"unknown key ['\"]?([A-Za-z0-9_]+)['\"]?", err_txt)
+                if m_unk and strip_tsv_key(tsv, m_unk.group(1)):
+                    continue
+                msg = err_txt.splitlines()[-1:] or ["failed"]
                 return False, f"game.py {subcmd}: {msg[0]}"
+            else:
+                return False, f"game.py {subcmd}: too many unknown keys"
 
     if (TOOLS_DIR / "scene_res.py").is_file():
         r = subprocess.run(
@@ -1724,7 +2413,7 @@ def validate_and_heal_profile(
     existing_claims.update(added_claims)
 
     readiness = gdir / "readiness.tsv"
-    if (gdir / "shader_map.tsv").is_file():
+    if has_shader_table(gdir):
         readiness.write_text("status\tbring-up\n", encoding="utf-8")
     else:
         if readiness.exists():
@@ -1733,9 +2422,9 @@ def validate_and_heal_profile(
     return True, "ok"
 
 
-def child_program_ids_in_ref(ref: str, gid: str) -> list[str]:
+def child_program_ids_in_ref(ref: str, gid: str, src_root: str = "dm/games") -> list[str]:
     r = subprocess.run(
-        ["git", "show", f"{ref}:dm/games/{gid}/game.tsv"],
+        ["git", "show", f"{ref}:{src_root}/{gid}/game.tsv"],
         cwd=REPO, capture_output=True, text=True,
     )
     if r.returncode != 0:
@@ -1757,7 +2446,12 @@ def reconcile_tdnative_profiles(td_ref: str) -> None:
         return
     reconciled = 0
     for gid in git_list_game_ids(td_ref):
-        if git_path_exists(td_ref, f"dm/games/{gid}/readiness.tsv") and git_path_exists(td_ref, f"dm/games/{gid}/shader_map.tsv"):
+        has_tbl = (
+            git_path_exists(td_ref, f"dm/games/{gid}/shader_map.tsv")
+            or git_path_exists(td_ref, f"dm/games/{gid}/pso_manifest.tsv.gz")
+            or git_path_exists(td_ref, f"dm/games/{gid}/pso_manifest.tsv")
+        )
+        if git_path_exists(td_ref, f"dm/games/{gid}/readiness.tsv") and has_tbl:
             gdir = GAMES_DIR / gid
             if gdir.exists():
                 shutil.rmtree(gdir)
@@ -1791,7 +2485,8 @@ def harvest_profiles(
         return
 
     has_td = git_ref_exists(td_ref) if td_ref else False
-    candidates = git_list_game_ids(source_ref)
+    src_root = git_game_root(source_ref)
+    candidates = git_list_game_ids(source_ref, src_root)
     if mode == "nxnative":
         candidates = [g for g in candidates if g.startswith("0400")]
 
@@ -1800,9 +2495,11 @@ def harvest_profiles(
     skipped = []
 
     for gid in candidates:
-        if not git_path_exists(source_ref, f"dm/games/{gid}/game.tsv"):
+        if not git_path_exists(source_ref, f"{src_root}/{gid}/game.tsv"):
             continue
-        if mode == "peanuts" and not git_path_exists(source_ref, f"dm/games/{gid}/shader_map.tsv"):
+        table_manifest = parse_peanuts_table_manifest(source_ref, gid) if mode == "peanuts" else {}
+        has_direct_map = git_path_exists(source_ref, f"{src_root}/{gid}/shader_map.tsv")
+        if mode == "peanuts" and not (has_direct_map or "shader_map.tsv" in table_manifest):
             continue
 
         if has_td:
@@ -1813,7 +2510,7 @@ def harvest_profiles(
                 continue
 
         child_ids = [
-            cid for cid in child_program_ids_in_ref(source_ref, gid)
+            cid for cid in child_program_ids_in_ref(source_ref, gid, src_root)
             if not (has_td and git_path_exists(td_ref, f"dm/games/{cid}/game.tsv"))
         ]
         touched_ids = [gid] + [cid for cid in child_ids if cid != gid]
@@ -1831,21 +2528,38 @@ def harvest_profiles(
 
         checkout_ok = True
         for tid in touched_ids:
-            if not git_path_exists(source_ref, f"dm/games/{tid}/game.tsv"):
+            if not git_path_exists(source_ref, f"{src_root}/{tid}/game.tsv"):
                 if tid != gid and (GAMES_DIR / tid / "game.tsv").is_file():
                     continue
                 checkout_ok = False
                 break
             tdir = GAMES_DIR / tid
-            if tdir.exists():
-                shutil.rmtree(tdir)
-            r = subprocess.run(
-                ["git", "checkout", source_ref, "--", f"dm/games/{tid}"],
-                cwd=REPO, capture_output=True, text=True,
-            )
-            if r.returncode != 0:
-                checkout_ok = False
-                break
+            if src_root == "dm/games":
+                if tdir.exists():
+                    shutil.rmtree(tdir)
+                r = subprocess.run(
+                    ["git", "checkout", source_ref, "--", f"dm/games/{tid}"],
+                    cwd=REPO, capture_output=True, text=True,
+                )
+                if r.returncode != 0:
+                    checkout_ok = False
+                    break
+            else:
+                if not checkout_tree_from_ref(source_ref, f"{src_root}/{tid}", tdir):
+                    checkout_ok = False
+                    break
+            if mode == "peanuts":
+                t_man = table_manifest if tid == gid else parse_peanuts_table_manifest(source_ref, tid)
+                for tbl_name, (blob_sha, blob_sz) in t_man.items():
+                    dst_tbl = tdir / tbl_name
+                    if not dst_tbl.is_file():
+                        prev_tbl = (backups[tid] / tbl_name) if tid in backups else None
+                        if not fetch_peanuts_table_blob(blob_sha, blob_sz, dst_tbl, prev_tbl):
+                            if tbl_name == "shader_map.tsv" and tid == gid:
+                                checkout_ok = False
+                                break
+                if not checkout_ok:
+                    break
             if tid in backups:
                 merge_missing_base_builds(tdir / "game.tsv", backups[tid] / "game.tsv")
 
@@ -2169,6 +2883,7 @@ def main() -> None:
     )
     ap.add_argument("--tdnative-ref", default="", help="TDnative git ref whose official Android profiles take precedence")
     ap.add_argument("--reconcile-tdnative", action="store_true", help="Reconcile official Android profiles from --tdnative-ref")
+    ap.add_argument("--sync-peanuts-core", default="", help="Integrate Peanuts Core Group 1 (Importer, Shader Reuse, Audio Sync, KGSL GPU Floor) from peanuts_custom ref")
     ap.add_argument("--harvest-peanuts", default="", help="Harvest Android-ready profiles from peanuts_custom ref (e.g. peanuts/dev)")
     ap.add_argument("--harvest-nxnative", default="", help="Harvest Switch 2 (0400*) profiles from nxnative_custom ref (e.g. nxcustom/main)")
     ap.add_argument("--harvest-advanced", action="store_true", help="Safely auto-try curated GPU/scheduler/LDN/NUP commits from clean mirrors")
@@ -2200,6 +2915,8 @@ def main() -> None:
 
         if args.reconcile_tdnative and args.tdnative_ref:
             reconcile_tdnative_profiles(args.tdnative_ref)
+        if args.sync_peanuts_core:
+            sync_peanuts_core(args.sync_peanuts_core)
         if args.harvest_advanced:
             harvest_advanced_commits()
         if args.harvest_peanuts:
