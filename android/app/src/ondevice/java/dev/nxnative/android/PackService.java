@@ -945,7 +945,7 @@ public final class PackService extends Service {
                 if (profFiles != null) {
                     for (File srcF : profFiles) {
                         String fn = srcF.getName();
-                        if (!srcF.isFile() || fn.startsWith("shader_") || fn.equals("pso_pairs.tsv") || fn.equals("geo_pairs.tsv") || fn.equals("vk_manifest.tsv")) continue;
+                        if (!srcF.isFile() || (fn.startsWith("shader_") && !fn.equals("shader_facts_manual.tsv")) || fn.equals("pso_pairs.tsv") || fn.equals("geo_pairs.tsv") || fn.equals("vk_manifest.tsv")) continue;
                         try { Files.copy(srcF.toPath(), new File(adGame, fn).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING); } catch (IOException ignored) {}
                     }
                 }

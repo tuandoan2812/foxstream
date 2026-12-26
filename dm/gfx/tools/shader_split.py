@@ -1310,15 +1310,54 @@ def kpka_jobs(files, parts=64):
     jobs += [(p_, r_, tuple(es)) for (p_, r_), es in cur.items()]
     return jobs, {p for p, _ in paks}
 
-SDF_LAYOUTS = ((0x10, 0x108, 0, 8), (0x18, 0x110, 8, 0x58), (0x18, 0x110, 8, 0x60))   # (first entry, entry length, the stage record's lengths at, its control section at), sdf_shaders
+SDF_LAYOUTS = (
+    (0x10, 0x108, 0, 8),       # MHRise / Ghost Trick
+    (0x18, 0x110, 8, 0x58),    # PRAGMATA (Switch 2)
+    (0x18, 0x110, 8, 0x60),    # RE4 (Switch 2)
+    (0x10, 0x110, 8, 0x58),    # Kunitsu-Gami (Switch 2)
+    (0x10, 0x110, 8, 0x60),    # RE Engine Switch 2 variant (0x60 header)
+)   # (first entry, entry length, the stage record's lengths at, its control section at), sdf_shaders
 def sdf_layout(d, n, label):
     """The one SDF_LAYOUTS entry under which every stage offset of every entry leads to a control section; every layout is SDF version 1"""
-    def fits(lay):
+    def fits(lay, check_stage=False):
         base, size, lens, at = lay
         if base + size * n > len(d): return False
-        offs = [o for i in range(n) for o in struct.unpack_from('<6Q', d, base + size * i + 0x10) if o]
-        return bool(offs) and all(o + at + 4 <= len(d) and d[o + at:o + at + 4] == CTL_MAGIC for o in offs)
+        pairs = [(st, o) for i in range(n) for st, o in zip(SDF_STAGES, struct.unpack_from('<6Q', d, base + size * i + 0x10)) if o]
+        if not pairs: return False
+        for st, o in pairs:
+            if o + at + 4 > len(d) or d[o + at:o + at + 4] != CTL_MAGIC: return False
+            if check_stage:
+                if o + lens + 8 > len(d): return False
+                nctl, ncode = struct.unpack_from('<II', d, o + lens)
+                if not nctl or o + at + nctl + ncode > len(d): return False
+                ctl = d[o + at:o + at + nctl]; code = d[o + at + nctl:o + at + nctl + ncode]
+                if nvn2_ctl(ctl):
+                    got = nvn2_stage(ctl, code)
+                    if got != st and (st, got) != ('hs', 'ms'): return False
+                elif st != 'cs' and (len(code) < 0x50 or sph_stage(code) != st): return False
+        return True
     lay = [x for x in SDF_LAYOUTS if fits(x)]
+    if len(lay) > 1:
+        strict = [x for x in lay if fits(x, check_stage=True)]
+        if strict: lay = strict
+    if not lay:
+        # Adaptive discovery for newer/unseen RE Engine SDF layouts
+        cands = []
+        for base in (0x10, 0x18, 0x20):
+            for size in range(0x100, 0x148, 8):
+                if base + size * n > len(d): continue
+                offs = [o for i in range(n) for o in struct.unpack_from('<6Q', d, base + size * i + 0x10) if o]
+                if not offs: continue
+                for at in range(0x08, 0x90, 8):
+                    if all(o + at + 4 <= len(d) and d[o + at:o + at + 4] == CTL_MAGIC for o in offs):
+                        for lens in (8, 0, 0x10):
+                            if lens + 8 <= at and fits((base, size, lens, at), check_stage=True):
+                                cands.append((base, size, lens, at))
+                                break
+                        if cands: break
+                if cands: break
+            if cands: break
+        if cands: return cands[0]
     if len(lay) != 1: red(f'{label}: the SDF entries fit {len(lay)} of the {len(SDF_LAYOUTS)} known layouts')
     return lay[0]
 
