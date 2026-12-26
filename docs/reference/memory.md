@@ -1054,3 +1054,10 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Cause:** The segment cache only remembered hits. A low-bit mask mapped aligned addresses to the same pool cache slot.
 - **Fix:** Hash pool requests and segment gaps. For mapped segments, hashing alone made even consecutive 64 KiB blocks collide. Probe the direct slot first and use a free hashed slot for aligned aliases. When both slots are occupied, replace the direct slot. Keep one half-open unmapped interval per segment slot and invalidate both answers together on a segment generation change.
 - **Found on:** DOOM Eternal in the [Peanuts Native segment lookup measurements](https://github.com/igawa6/peanuts-native/commit/a66cece1) and [pool profiling](https://github.com/igawa6/peanuts-native/commit/f16dbcb0). On an AYN Thor, a synthetic sweep of 1,024 consecutive blocks after warmup dropped from 23.8% segment searches to zero.
+
+### Imported matcher bounds and authenticated returns
+
+- **Symptom:** A class-name probe scans untouched BSS, or a constructor matcher crosses an authenticated return.
+- **Cause:** Mapped size was used for the name search; only ret was recognized as a function boundary.
+- **Fix:** Bound the Frostbite name probe by valid file_image_len and recognize ret, retaa and retab in existing Unreal matcher boundaries.
+- **Found on:** nxnative cd73c64c and 386e3e31; synthetic Unreal tests and Android compile checks pass. New gameplay checks remain pending.

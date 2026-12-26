@@ -56,6 +56,22 @@ class FindTest(unittest.TestCase):
                 call, vt, slot, why = find(image(slot=getter))
                 self.assertEqual((call, vt, slot), ((CALLER + 4,), VT, getter), why)
 
+    def test_authenticated_constructor_return(self):
+        for ret in (0xd65f0bff, 0xd65f0fff):
+            with self.subTest(ret=hex(ret)):
+                img = image()
+                put(img, CTOR + 12, ret)
+                call, vt, slot, why = find(img)
+                self.assertEqual((call, vt, slot), ((CALLER + 4,), VT, 19), why)
+
+    def test_does_not_cross_authenticated_return(self):
+        for ret in (0xd65f0bff, 0xd65f0fff):
+            with self.subTest(ret=hex(ret)):
+                img = image()
+                put(img, CTOR, ret)
+                put(img, CTOR + 4, *store_vt(CTOR + 4))
+                self.assertIsNone(find(img)[0])
+
     def test_found_through_relocations(self):
         call, vt, slot, why = find(image(slot=26, relocated=True))
         self.assertEqual((call, vt, slot), ((CALLER + 4,), VT, 26), why)

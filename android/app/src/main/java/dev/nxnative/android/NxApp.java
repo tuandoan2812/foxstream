@@ -10,6 +10,7 @@ public final class NxApp extends Application {
     @Override public void onCreate() {
         super.onCreate();
         app = this;
+        Profile.runtimeRoot = new java.io.File(getFilesDir(), "runtime-profiles");
         Words.source = new Words.Source() {   // the pure classes' text (Words) reads the same resources as Tx
             @Override public String string(String key) {
                 int id = getResources().getIdentifier(key, "string", getPackageName());

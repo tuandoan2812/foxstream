@@ -1898,3 +1898,10 @@ The same fallback maps the sideways face-button positions into upright Joy-Con p
 - **Cause:** SDK file operations look up descriptors in a table that has no entries for the host’s virtual sockets and event counters.
 - **Fix:** Route POSIX read, write, close and fcntl on live host descriptors to their owners. Forward ordinary files to the SDK. Translate the nonblocking flag and report offline errors in both numbering systems.
 - **Found on:** Chained Beasts in [nxnative](https://github.com/seedds/nxnative/commit/eda38e79607407ec371f4167045c78c9d7c794c6).
+
+### Imported bootstrap arguments and display-event clearing
+
+- **Symptom:** nnMain gets no argc/argv or a display-resolution signal remains set after a wait.
+- **Cause:** Bootstrap used a no-argument call and the event was bound with manual clearing.
+- **Fix:** Pass host argc/argv and use auto-clear for the resolution event. TV power matching intentionally does nothing because there is no host console-to-TV link. Keep the existing backlight and working relaunch hooks.
+- **Found on:** Peanuts 7dc3d214, 0763cf62 and part of 518e6ccd. Android compilation passes; launcher update and build configuration remain unchanged.

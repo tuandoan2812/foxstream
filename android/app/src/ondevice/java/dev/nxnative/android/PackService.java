@@ -970,6 +970,26 @@ public final class PackService extends Service {
             PackEngine.setenv("DM_GAMES_FIRST", "");
         }
         // On the Thor, three calls or 128-shader batches showed no reliable speedup. Reset both defaults for each job;
+        Profile runtimeProfile = Profile.of(j.titleId());
+        if (runtimeProfile != null && runtimeProfile.runtime) {
+            // Never reuse a known profile's adaptive overlay: it may contain
+            // another version's game.tsv or build-gated patches.py.
+            File adRoot = new File(od, "runtime-games"), adGame = new File(adRoot, j.titleId());
+            Files.createDirectories(adGame.toPath());
+            File[] files = Profile.runtimeDir(j.titleId()).listFiles();
+            if (files == null) throw new IOException("The runtime profile is missing. Add this game again.");
+            for (File f : files) {
+                File to = new File(adGame, f.getName());
+                if (f.isFile() && f.getName().endsWith(".tsv") && (!to.isFile() || f.getName().equals("game.tsv")))
+                    Files.copy(f.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            for (String name : new String[] {"shader_map.tsv", "shader_facts.tsv", "shader_pairs.tsv", "pso_pairs.tsv", "geo_pairs.tsv"}) {
+                File f = new File(split, name);
+                if (f.isFile()) Files.copy(f.toPath(), new File(adGame, name).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            PackEngine.setenv("DM_GAMES_DIR", adRoot.getPath());
+            PackEngine.setenv("DM_GAMES_FIRST", "1");
+        }
         // ondevice/env.txt may override them below.
         PackEngine.setenv("DMSH_VK_XLATE_J", "2");
         PackEngine.setenv("DMSH_VK_BATCH", "64");
@@ -1300,6 +1320,7 @@ public final class PackService extends Service {
             int rc = PackNative.packRun("scripts/survey_android.py",
                     new String[] {dump.getPath(), "--name=" + args.getString("name", id), "--out", dir.getPath(), "--title", id},
                     log.getPath(), Map.of("DM_NUP_FD", PickedNup.toolsFd(this, dump, held), "NX_SURVEY_HOST_HOOKS", hooks));
+            if (rc == 0 && args.getBoolean("activate")) Profile.installRuntime(new File(dir, "profile/" + id), id);
             replySurvey(reply, rc == 0, new File(dir, rc == 0 ? "survey.md" : "survey.log").getPath());
         } catch (IOException | RuntimeException e) {
             replySurvey(reply, false, e.getMessage());

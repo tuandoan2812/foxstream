@@ -834,6 +834,18 @@ JNIEXPORT jstring JNICALL Java_dev_nxnative_android_Native_prepareStatus(JNIEnv 
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_prepareSkip(JNIEnv *env, jclass cls) { (void)env; (void)cls; if (nxhost_pso_prepare_skip) nxhost_pso_prepare_skip(); }
 
 extern int nxhost_select(const char *title, int program);
+extern int nxhost_select_runtime(const char *title, int program, const char *text);
+JNIEXPORT jboolean JNICALL Java_dev_nxnative_android_Native_selectRuntimeProfile(JNIEnv *env, jclass cls, jstring title, jint program, jstring config) {
+    (void)cls;
+    if (!title || !config) return JNI_FALSE;
+    const char *id = (*env)->GetStringUTFChars(env, title, NULL);
+    if (!id) return JNI_FALSE;
+    const char *text = (*env)->GetStringUTFChars(env, config, NULL);
+    int ok = text ? nxhost_select_runtime(id, program, text) : 0;
+    if (text) (*env)->ReleaseStringUTFChars(env, config, text);
+    (*env)->ReleaseStringUTFChars(env, title, id);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
 JNIEXPORT jboolean JNICALL Java_dev_nxnative_android_Native_selectProfile(JNIEnv *env, jclass cls, jstring title, jint program) {
     (void)cls;
     const char *id = (*env)->GetStringUTFChars(env, title, NULL);

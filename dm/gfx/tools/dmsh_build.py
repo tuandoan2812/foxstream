@@ -506,13 +506,18 @@ def job_for(key, name, rec, w):
         c1 = dmsh_ampere.c1_segment(rec[ci:], code)
         code = code[:dmsh_ampere.inst_len(rec[ci:])]
         extra['arch'] = 'sm86'
+        # NVN2 graphics stores this stage's buffer table in c[25..29]. Keep
+        # compute's separate c[0] ABI and the unverified task/mesh ABI alone.
+        stage_bank = {'vs': 25, 'hs': 26, 'ds': 27, 'gs': 28, 'ps': 29}.get(stage)
+        if stage_bank is not None:
+            extra['stage_bank'] = stage_bank
         # compute lays out its driver constants in c[0] per shader: the control section gives its push constants' words (+0xa9), counts its uniform buffer, storage
         # buffer, texture, separate texture and separate sampler entries (+0xb1, +0xb2, +0xb3, +0xb4, +0xb5; images, +0xb6, come last) and gives the size (+0xba);
         # the translator maps them to c[24] and NVN's fixed tables (InstEmitAmpere.cs AMapC0). Graphics keeps NVN's tables
         if stage == 'cs':
             if lmem := dmsh_ampere.compute_local_memory(rec[ci:]):
                 extra['lmem'] = lmem
-            extra['nvn2_cs'] = [rec[ci + 0xb1], rec[ci + 0xb2], rec[ci + 0xb3], struct.unpack_from('<H', rec, ci + 0xba)[0], rec[ci + 0xa9] * 4, rec[ci + 0xb4], rec[ci + 0xb5]]
+            extra['nvn2_cs'] = [rec[ci + 0xb1], rec[ci + 0xb2], rec[ci + 0xb3], struct.unpack_from('<H', rec, ci + 0xba)[0], rec[ci + 0xa9] * 4, rec[ci + 0xb4], rec[ci + 0xb5], rec[ci + 0xaa] * 4]
     else:
         c1o, c1t = struct.unpack_from('<2I', rec, ci + 0x700)   # control segment +0x700: c1 relative to the start of the instruction area, +0x704: total length of the instruction area (c1 = what lies between the two; lengths across the whole library are 0 / 256 / 512 / 768)
         c1 = rec[0x38 + c1o:0x38 + c1t]
@@ -527,7 +532,19 @@ def job_for(key, name, rec, w):
         tf = tf_layout(key, rec[ci:]) if stage in ('vs', 'gs') else None
         if tf: extra['tf'] = tf
         if stage == 'ps' and early_fragment_tests(rec[ci:], code): extra['early_fragment_tests'] = True
-    cp = os.path.join(w, key + '.bin'); open(cp, 'wb').write(code)
+    if stage == 'cs':
+        # Requests made while playing have no full split's answer table. The
+        # workgroup belongs to the control section on both consoles, so it
+        # must not silently become the translator's 1x1x1 default there.
+        local_at, shared_at = (0x58, 0x64) if dmsh_ampere.is_nvn2(rec[ci:]) else (0x748, 0x754)
+        if len(rec) >= ci + shared_at + 4:
+            local = list(struct.unpack_from('<3I', rec, ci + local_at))
+            if all(0 < v <= 1024 for v in local) and local[0] * local[1] * local[2] <= 1024:
+                extra['local'] = local
+                shared = struct.unpack_from('<I', rec, ci + shared_at)[0]
+                extra['shared'] = (shared + 15) // 16 * 16
+    cp = os.path.join(w, key + '.bin')
+    with open(cp, 'wb') as output: output.write(code)
     j = {'key': key, 'stage': stage, 'code': cp, 'tex': {}, 'img': {}, 'attr': {}, 'fout': {}, 'c1': c1.hex(), **extra,
          'debug': os.environ.get('XLATE_DEBUG', '1') != '0', 'reduced': os.environ.get('XLATE_REDUCED', '1') == '1'}   # translation options (see dmsh_xlate/Program.cs); relaxed precision is on by default (GPU float last-bit error does not enter game state, whole frame −26% on the second Mac)   # c1: used by the translator to read indirect jump tables
     if key not in FACTS: j['no_facts'] = True; return j, c1   # not in the answer table: queries use defaults (listed separately in the summary)

@@ -13,6 +13,7 @@ final class Native {
     private Native() {}
 
     private static native boolean selectProfile(String titleId, int program);
+    private static native boolean selectRuntimeProfile(String titleId, int program, String config);
     static void load(String titleId) { load(titleId, 0); }
     static synchronized void load(String titleId, int program) {
         if (titleId.equals(loaded) && selectProfile(titleId, program)) return;
@@ -22,7 +23,12 @@ final class Native {
         try {
             System.loadLibrary("nxhost");
             System.loadLibrary("nxlaunch");
-            if (!selectProfile(titleId, program)) throw new IllegalStateException("Unknown profile " + titleId + " program " + program);
+            boolean selected = selectProfile(titleId, program);
+            if (!selected && Profile.of(titleId).runtime) {
+                try { selected = selectRuntimeProfile(titleId, program, Profile.runtimeText(titleId)); }
+                catch (java.io.IOException e) { throw new IllegalStateException(e.getMessage(), e); }
+            }
+            if (!selected) throw new IllegalStateException("The host rejected profile " + titleId + " program " + program + ". Prepare this game again.");
         } catch (UnsatisfiedLinkError e) {
             throw new IllegalStateException("The host of " + titleId + " cannot be loaded: " + e.getMessage());
         }

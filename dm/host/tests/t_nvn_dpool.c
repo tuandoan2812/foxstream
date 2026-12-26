@@ -55,8 +55,15 @@ int main(void) {
     nvn_dpool_tab samplers = {0};
     CHECK(nvn_dpool_add(&samplers, &a, -1, 0) == -1, "negative size accepted");
     CHECK(nvn_dpool_add(&samplers, &b, 4097, 0) == -1, "oversize sampler pool accepted");
-    for (int i = 0; i < 4; i++) CHECK(nvn_dpool_add(&samplers, &p[i], 4096, 0) == i * 4096, "sampler table range %d refused", i);
+    for (int i = 0; i < NVN_NDPOOL; i++) CHECK(nvn_dpool_add(&samplers, &menu[i], 4096, 0) == i * 4096, "sampler table range %d refused", i);
     CHECK(nvn_dpool_add(&samplers, &b, 1, 0) == -1, "allocation overflowed the sampler registry");
+    // Dark Souls creates twelve pools: the eighth 2,304-slot pool crossed
+    // the former aggregate 16K ceiling despite each pool being valid NVN.
+    nvn_dpool_tab dark = {0};
+    for (int i = 0; i < 12; i++) {
+        CHECK(nvn_dpool_add(&dark, &menu[i], 2304, 0) == i * 2304, "Dark Souls pool %d refused", i);
+        CHECK(nvn_dpool_slot(&dark, &menu[i], 2303) == i * 2304 + 2303, "last sampler in pool %d lost", i);
+    }
     printf("%s: %s\n", __FILE__, fails ? "FAILED" : "ok");
     return fails != 0;
 }

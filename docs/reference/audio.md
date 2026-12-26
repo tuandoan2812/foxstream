@@ -477,3 +477,10 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Fix:** Run the black window in `:secondary` and leave audio in `:game`. The game [binds the other process while playing](memory.md#a-launcher-on-a-two-screen-phones-other-display-takes-the-games-place-android). No volume setting or game gain needs to change.
 - **Check:** On both the system and Turnip drivers, with both displays held, the same five steps in `dumpsys media.audio_flinger` gave mute, −51 dB, −42 dB, −51 dB and mute, including after a tap on the lower display. The secondary volume stayed at 6. After Home and a return through the launcher on Turnip, one press up gave −51 dB and one down muted the same track.
 - **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md#found-on-this-game) on the AYN Thor.
+
+### Imported sink shape and named Opus finalization
+
+- **Symptom:** An SDK 7 command is mistaken for DeviceSink, or a named hardware Opus finalizer enters the original SDK service path.
+- **Cause:** An ID alone does not identify the sink; the class finalizer receives the object rather than its decoder state.
+- **Fix:** Check sink shape and bind HardwareOpusDecoder::Finalize to host cleanup at object offset 8.
+- **Found on:** Peanuts eb11aeed and 4c1482a5, reported on Disgaea 4 Complete+ and Portal Knights. Android compilation passes; gameplay/audio retests are pending.

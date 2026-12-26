@@ -11,6 +11,7 @@
 #include "vka_poolslot.h"
 #include "vka_dsplanes.h"
 #include "../nvn/nvn_mtl.h"
+#include "../nvn/nvn_dpool.h"
 #include "../tex/nvn_deswizzle.h"
 #include "../nvn/dmsh_abi_vk.h"
 #include "../nvn/nvn_dirty.h"
@@ -3619,12 +3620,12 @@ int vka_tex_id_is_buffer(int id) {
 void mtl_reg_tex(int id, const tex_t *t, const view_t *v) { treg(id, t, v, 0); }
 void mtl_reg_image(int id, const tex_t *t, const view_t *v) { treg(id, t, v, 1); }
 void mtl_reg_samp(int id, const samp_par *p) {
-    if (id < 0 || id >= 4096 * 4) return;
+    if (id < 0 || id >= NVN_SAMPLER_REGISTRY_CAP) return;
     pthread_mutex_lock(&g_tmu);
     if (id >= g_nsreg) { int n = g_nsreg ? g_nsreg : 256; while (n <= id) n *= 2; g_sreg = realloc(g_sreg, (size_t)n * sizeof *g_sreg); memset(g_sreg + g_nsreg, 0, (size_t)(n - g_nsreg) * sizeof *g_sreg); g_nsreg = n; }
     if (id < g_nsres) g_sres[id][0] = g_sres[id][1] = g_sres[id][2] = VK_NULL_HANDLE;
-    g_sreg[id] = *p; dirty(&g_sdirty, &g_nsd, &g_sdcap, &g_sdflag, 4096 * 4, id);
-    if (!g_sver) g_sver = calloc(4096 * 4, sizeof *g_sver);
+    g_sreg[id] = *p; dirty(&g_sdirty, &g_nsd, &g_sdcap, &g_sdflag, NVN_SAMPLER_REGISTRY_CAP, id);
+    if (!g_sver) g_sver = calloc(NVN_SAMPLER_REGISTRY_CAP, sizeof *g_sver);
     if (g_sver) atomic_fetch_add_explicit(&g_sver[id], 1, memory_order_release);
     pthread_mutex_unlock(&g_tmu);
 }
@@ -4025,7 +4026,7 @@ int vka_tex_id_pending_rec(int id, uint8_t dim) {   // 0 at once when the memo h
 }
 static VkSampler samp_id(int id, int variant);
 VkSampler vka_samp_id_rec(int id, int variant) {
-    if (id <= 0 || id >= 4096 * 4 || !g_sver || !VKA_ENV("DM_VK_TEX_MEMO", 1)) return samp_id(id, variant);
+    if (id <= 0 || id >= NVN_SAMPLER_REGISTRY_CAP || !g_sver || !VKA_ENV("DM_VK_TEX_MEMO", 1)) return samp_id(id, variant);
     uint32_t ver = atomic_load_explicit(&g_sver[id], memory_order_acquire);
     typeof(g_sm[0][0]) *m = &g_sm[variant][id & 511];
     if (m->id == id && m->ver == ver && m->s) return m->s;
@@ -4609,7 +4610,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {
         }
     }
     nvn_pool_use(0);   // (write_tex takes it again for each ID, after letting g_tmu go: never twice on one thread)
-    if (!g_set) { g_ntd = g_nsd = 0; if (g_tdflag) memset(g_tdflag, 0, 1 << 20); if (g_sdflag) memset(g_sdflag, 0, 4096 * 4); pthread_mutex_unlock(&g_tmu); return; }
+    if (!g_set) { g_ntd = g_nsd = 0; if (g_tdflag) memset(g_tdflag, 0, 1 << 20); if (g_sdflag) memset(g_sdflag, 0, NVN_SAMPLER_REGISTRY_CAP); pthread_mutex_unlock(&g_tmu); return; }
     // Re-dirty ALL set-1 tbuf_pool slots whose backing VkBufferView was retired by vka_tbuf_drop_buf or LRU eviction.
     // Retired VkBufferView / VkImage handles are NOT scheduled for destruction until AFTER vkUpdateDescriptorSets completes below!
     for (;;) {

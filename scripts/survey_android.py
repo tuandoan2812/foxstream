@@ -13,6 +13,8 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / 'dm/games'))
 import profile_guess
 from build_ipa_from_nsp import write_profile
+import game
+import runtime_profile
 
 
 def survey(dump, name, work=None, expected_title=None):
@@ -25,6 +27,8 @@ def survey(dump, name, work=None, expected_title=None):
         raise ValueError('write the survey beside the dump, outside the repository')
     version = max(updates, default=0)
     exefs, romfs = (pack_dump.version_part(dump, updates, version, p) for p in ('exefs', 'romfs'))
+    if not (exefs / 'main.npdm').is_file():
+        raise ValueError('the dump has no exefs/main.npdm')
     if not profile_guess.aarch64(exefs / 'main.npdm'):
         raise ValueError('the dump uses a 32-bit ARM program')
     facts = profile_guess.facts_of(exefs, romfs)
@@ -35,11 +39,12 @@ def survey(dump, name, work=None, expected_title=None):
     write_profile(work / 'profile' / title, app, {
         'F': facts, 'name': name, 'version': str(version), 'display': '?', 'survey': report.name,
     }, set(hooks.splitlines()) if hooks is not None else None)
+    runtime_profile.export(game.Game(work / 'profile' / title), work / 'profile' / title)
     mods = facts['mods']
     lines = [f'# {name} ({title})', '', f'- Version {version}', f'- DLC packages {len(dlc)}',
              f'- RomFS files {facts["romfs"]["n"]}', '', '| Module | Build ID | Role |', '|---|---|---|']
     lines.extend(f'| {key} | {module["bid"]} | {module["kind"]} |' for key, module in mods.items())
-    lines.extend(('', 'The provisional profile uses static guesses. A profile-specific Android host must be built and tested.'))
+    lines.extend(('', 'The provisional profile uses static guesses and the Android generic host. Game-specific engine or graphics fixes may still be needed.'))
     pending = report.with_suffix('.partial')
     pending.write_text('\n'.join(lines) + '\n', encoding='utf-8')
     pending.replace(report)

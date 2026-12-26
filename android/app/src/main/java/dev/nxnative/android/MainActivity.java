@@ -2971,6 +2971,8 @@ public final class MainActivity extends Activity {
         }, "nx-add-game").start();
     }
 
+    void addPreparedProfile(File dump) { addAll(List.of(dump), true); }
+
     /** addAll's checks of each game, off the main thread (they read the files): its title, profile, pack, and for several games whether its pack's RomFS is there */
     private List<Pick> checkGames(List<File> picked, boolean single, Ui.Working w) {
             List<Pick> out = new ArrayList<>();
@@ -2988,6 +2990,10 @@ public final class MainActivity extends Activity {
                 }
                 String why = Profile.missing(k.id, single ? null : g.getName());
                 if (why != null) {
+                    if (Nup.isNup(g)) try {
+                        Nup.Meta meta = Nup.open(g).gameMeta();
+                        if (meta != null && meta.title != null && !meta.title.isEmpty()) k.name = meta.title;
+                    } catch (IOException ignored) { /* the survey can still use the filename */ }
                     k.unsupported = true;
                     k.error = why;
                     k.dump = single && Pack.isDump(g);
@@ -3014,15 +3020,21 @@ public final class MainActivity extends Activity {
 
     /** What Add game found (added), and what a games folder look could not add (more: one sentence each), said in one message for several games */
     private void added(List<Pick> picks, boolean single, List<String> more) {
+        if (!"fake".equals(BuildConfig.NX_PACK_ENGINE)) for (Pick k : picks) {
+            if (k.unsupported && k.id != null && k.id.matches("(01|04)[0-9A-F]{12}00") && Pack.isDump(k.game)) {
+                List<File> retry = new ArrayList<>();
+                for (Pick p : picks) retry.add(p.game);
+                Ondevice.survey(this, k.game, k.id, k.name == null ? k.game.getName() : k.name, true, () -> addAll(retry, single));
+                return;
+            }
+        }
         if (single) {
             Pick k = picks.get(0);
             if (k.error != null) {
                 if (k.plain != null) Ui.explain(this, Tx.s(Nx.isNx(k.game.getName()) ? R.string.home_cannot_use_this_nx : R.string.home_cannot_use_this_nsp), k.plain, k.error)
                         .setPositiveButton(android.R.string.ok, null).show();
                 else if (k.unsupported && k.dump && !"fake".equals(BuildConfig.NX_PACK_ENGINE))
-                    new PadFocus.Builder(this).setMessage(k.error)
-                            .setPositiveButton(Tx.s(R.string.prepare_survey), (d, w) -> Ondevice.survey(this, k.game, k.id, k.name))
-                            .setNegativeButton(android.R.string.cancel, null).show();
+                    Ondevice.survey(this, k.game, k.id, k.name == null ? k.game.getName() : k.name, true);
                 else error(k.error);
                 return;
             }

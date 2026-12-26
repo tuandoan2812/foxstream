@@ -130,6 +130,18 @@ class JobForLocalMemory(unittest.TestCase):
         job_zero = self._run_job_for('cs', code, self._nvn2_ctl(5, len(code), lmem=0))
         self.assertNotIn('lmem', job_zero)
 
+    def test_nvn2_graphics_stage_buffer_banks(self):
+        code = bytes(0x80) + inst(*EXIT)
+        for index, stage in enumerate(('vs', 'hs', 'ds', 'gs', 'ps')):
+            with self.subTest(stage=stage):
+                job = self._run_job_for(stage, code, self._nvn2_ctl(index, len(code)))
+                self.assertEqual(job.get('stage_bank'), 25 + index)
+
+    def test_nvn2_compute_keeps_its_own_buffer_abi(self):
+        code = inst(*EXIT)
+        job = self._run_job_for('cs', code, self._nvn2_ctl(5, len(code)))
+        self.assertNotIn('stage_bank', job)
+
     def test_nvn1_cs_omits_lmem(self):
         ctl = bytearray(0x880)
         struct.pack_into('<II', ctl, 0, 0x98761234, 1)
@@ -137,6 +149,30 @@ class JobForLocalMemory(unittest.TestCase):
         struct.pack_into('<2I', ctl, 0x700, len(code), len(code))
         job = self._run_job_for('cs', code, bytes(ctl))
         self.assertNotIn('lmem', job)
+
+    def test_on_demand_workgroups_without_a_profile_fact_table(self):
+        code = inst(*EXIT)
+        for nvn2 in (False, True):
+            with self.subTest(nvn2=nvn2):
+                ctl = bytearray(self._nvn2_ctl(5, len(code)) if nvn2 else bytes(0x880))
+                if not nvn2:
+                    struct.pack_into('<II', ctl, 0, 0x98761234, 1)
+                    struct.pack_into('<2I', ctl, 0x700, len(code), len(code))
+                local_at, shared_at = (0x58, 0x64) if nvn2 else (0x748, 0x754)
+                struct.pack_into('<3I', ctl, local_at, 8, 4, 2)
+                struct.pack_into('<I', ctl, shared_at, 1025)
+                job = self._run_job_for('cs', code, bytes(ctl))
+                self.assertEqual(job['local'], [8, 4, 2])
+                self.assertEqual(job['shared'], 1040)
+
+    def test_nvn2_second_push_block_precedes_the_uniform_table(self):
+        code = inst(*EXIT)
+        ctl = bytearray(self._nvn2_ctl(5, len(code)))
+        ctl[0xa9], ctl[0xaa] = 1, 4
+        ctl[0xb1], ctl[0xb4] = 3, 2
+        struct.pack_into('<H', ctl, 0xba, 0x70)
+        job = self._run_job_for('cs', code, bytes(ctl))
+        self.assertEqual(job['nvn2_cs'], [3, 0, 0, 0x70, 4, 2, 0, 16])
 
 
 if __name__ == '__main__':

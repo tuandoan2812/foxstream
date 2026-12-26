@@ -23,10 +23,47 @@ import java.util.Map;
  * timestamp mode (gpuTs), the default Game resolution (window), whether the game is paced or skips late frames (decoupled, floatStep, frameSkip: "1", "step" or "skip"), dynamic
  * resolution (drs), the default frame limit (fpsLimit) and whether the game's DLSS runs on the host's stand-in (dlss), and, after the vegetation flag and the
  * option rows, the 3D scene overlays (scenes), the Resolution presets (presets), the Speedhack's layers (skipLayers) and the recommended settings (recommend).
- * A game without a profile here cannot run in this APK (its host has no profile for it): the launcher says so instead of starting it.
+ * Unlisted AArch64 games can also use a surveyed profile in runtimeRoot and the host's generic runtime row.
  * No Android classes: the JVM test (android/app/src/jvmtest) runs it on the Mac.
  */
 final class Profile {
+    boolean runtime;
+    static File runtimeRoot;
+
+    static File runtimeDir(String id) {
+        return runtimeRoot != null && id != null && id.matches("(01|04)[0-9A-F]{12}00") ? new File(runtimeRoot, id) : null;
+    }
+
+    static String runtimeText(String id) throws IOException {
+        File dir = runtimeDir(id);
+        File config = dir == null ? null : new File(dir, "native.tsv");
+        if (config == null || !config.isFile() || config.length() > 16383) throw new IOException("The game profile needs preparing again.");
+        return new String(Files.readAllBytes(config.toPath()), StandardCharsets.UTF_8);
+    }
+
+    /** Publish only generated data, never executable patches from an external folder. */
+    static void installRuntime(File source, String id) throws IOException {
+        File dest = runtimeDir(id);
+        if (dest == null) throw new IOException("Invalid runtime title ID");
+        String manifest = new String(Files.readAllBytes(new File(source, "launcher.tsv").toPath()), StandardCharsets.UTF_8);
+        List<Profile> parsed = parse(manifest);
+        File config = new File(source, "native.tsv");
+        if (parsed.size() != 1 || !parsed.get(0).titleId.equals(id) || !config.isFile() || config.length() > 16383
+                || !new File(source, "game.tsv").isFile()) throw new IOException("The survey did not create a complete profile.");
+        Files.createDirectories(dest.toPath());
+        File[] files = source.listFiles();
+        if (files == null) throw new IOException("The survey profile cannot be read.");
+        for (File f : files) {
+            if (!f.isFile() || !f.getName().endsWith(".tsv") || f.getName().equals("launcher.tsv")) continue;
+            if (f.length() > 16 * 1024 * 1024) throw new IOException("The generated profile is too large.");
+            File pending = new File(dest, f.getName() + ".partial");
+            Files.copy(f.toPath(), pending.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            Files.move(pending.toPath(), new File(dest, f.getName()).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+        File pending = new File(dest, "launcher.partial");
+        Files.write(pending.toPath(), manifest.getBytes(StandardCharsets.UTF_8));
+        Files.move(pending.toPath(), new File(dest, "launcher.tsv").toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+    }
     final String titleId, name, shaderInputs, builds, reqs, status;
     final int shaderTotal;
     String delta = "";   // the shader delta manifest's "from" rows: "version=shaders to translate", ',' between them (ShaderLibs.toTranslate)
@@ -1083,6 +1120,16 @@ final class Profile {
     /** This APK's profile of a title ID, null when it has none */
     static Profile of(String titleId) {
         for (Profile p : all()) if (p.titleId.equals(titleId)) return p;
+        File dir = runtimeDir(titleId);
+        if (dir != null) try {
+            File manifest = new File(dir, "launcher.tsv");
+            if (manifest.length() > 16383 || !new File(dir, "game.tsv").isFile()) return null;
+            runtimeText(titleId);
+            List<Profile> profiles = parse(new String(Files.readAllBytes(manifest.toPath()), StandardCharsets.UTF_8));
+            if (profiles.size() == 1 && profiles.get(0).titleId.equals(titleId)) {
+                Profile p = profiles.get(0); p.runtime = true; return p;
+            }
+        } catch (IOException | RuntimeException ignored) { /* incomplete publication: prepare again */ }
         return null;
     }
 

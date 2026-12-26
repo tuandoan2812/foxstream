@@ -6,6 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'dm/games'))
 import game  # noqa: E402
+import runtime_profile
 
 TABLES = ('DRS_CTL FPS_HALF_DRAW FPS_STEPS FPS_VMODE MESH_PREPASS_CUT MESH_VEGETATION_CUT NDSR_INPUT '
           'RENDER_CFG RENDER_QUALITY RES_LEVELS RT_POOL SHAPE_TABLE SUBGROUP_ONE_LANE WINDOW_FN WINDOW_ROW '
@@ -35,8 +36,9 @@ def generate(ids, out):
                 'NWINDOW_TABLE': '0', 'XFB_GS': '0'}
     fg = ROOT / 'dm/gfx/vk_android/vka_fgprof.c'
     defaults.update(re.findall(r'^#define DM_GAME_(FG_\w+) (\S+)', fg.read_text(), re.M))
-    for title in ids:
-        base = game.load(title)
+    bases = [(title, game.load(title)) for title in ids]
+    bases += [('', runtime_profile.generic(game, ROOT, sw2)) for sw2 in (False, True)]
+    for title, base in bases:
         games = [(0, base)] + [(int(i), game.load(g)) for i, g in (base.pairs('programs') if base.get('programs', '') else [])]
         for program, g in games:
             d = defaults | dict(re.findall(r'^#define DM_GAME_(\w+) (.+)$', game.header_one(g), re.M))
@@ -48,7 +50,7 @@ def generate(ids, out):
     keys = sorted(set().union(*(d.keys() for _, _, d in rows)))
     header = ['#pragma once', '#include <stdint.h>', '#include <stddef.h>', '#define DM_GAME_CATALOG 1']
     fields = ['const char *title;', 'int program;', 'unsigned multi;', 'unsigned seed;']
-    data = [[f'"{title}"', str(program), str(int(bool(game.load(title).get("programs", ""))))] for title, program, _ in rows]
+    data = [[f'"{title}"', str(program), str(int(bool(title and game.load(title).get("programs", ""))))] for title, program, _ in rows]
     seed_data = ['#pragma once', '#include "game_profile.h"']
     unique = list(dict.fromkeys(seeds))
     # Keep build gates and recipe sizes with their seed. A selected pointer loses the array's sizeof.
@@ -91,14 +93,14 @@ def generate(ids, out):
         elif k in STRINGS:
             # DISPLAY_VERSIONS is a comma-separated sequence of {build, version} pairs.
             values = ['{' + ', '.join(re.findall(r'"(?:[^"\\]|\\.)*"', v)) + '}' for v in values]
-            width = max(map(count, values))
+            width = max(16 if k == 'MODULES' else 1, max(map(count, values)))
             fields.append(f'const char *{field}[{width}];')
             refs = [f'dm_selected->{field}[{i}]' for i in range(width)]
             if k == 'DISPLAY_VERSIONS':
                 refs = [', '.join(refs[i:i + 2]) for i in range(0, width, 2)]
             header.append(macro + '{' + '}, {'.join(refs) + '}' if k == 'DISPLAY_VERSIONS'
                           else macro + '{' + ', '.join(refs) + '}')
-        elif len(set(values)) == 1 and k not in ('ID', 'NAME'):
+        elif len(set(values)) == 1 and k not in runtime_profile.FIELDS:
             header.append(macro + values[0])
             continue
         else:
@@ -114,6 +116,11 @@ def generate(ids, out):
     body = ['#include "game_profile.h"', 'static const dm_profile_t catalog[] = {']
     body.extend('    {' + ', '.join(row) + '},' for row in data)
     body.append('};')
+    body += [f'#define DM_RUNTIME_SW1 {len(rows) - 2}', f'#define DM_RUNTIME_SW2 {len(rows) - 1}']
+    body += ['static int runtime_number(dm_profile_t *p, const char *key, uint64_t n) {']
+    for key, (lo, hi) in runtime_profile.NUMBERS.items():
+        body += [f'    if (!strcmp(key, "{key}")) {{ if (n < UINT64_C({lo}) || n > UINT64_C({hi})) return 0; p->p_{key.lower()} = n; return 1; }}']
+    body += ['    return 0;', '}']
     for name, lines in [('game_profile.h', header), ('catalog.inc', body), ('vk_prewarm_seed.h', seed_data)]:
         game.write_if_changed(out / name, '\n'.join(lines) + '\n')
 

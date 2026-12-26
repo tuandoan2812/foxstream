@@ -318,6 +318,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - A memory allocation failure can replace a live tracking array with a null pointer or leave a segment reference without an owner. → [A failed placement table allocation loses live entries](../reference/memory.md#a-failed-placement-table-allocation-loses-live-entries)
 - A frame stalls while placing a pool even when the copy time is short. → [Repeated placements and give-back waits](../reference/memory.md#repeated-placements-and-give-back-waits)
 - Repeated lookups outside placed segments take the segment lock and aligned pool requests repeatedly scan every pool. → [Repeated misses on unmapped Vulkan addresses](../reference/memory.md#repeated-misses-on-unmapped-vulkan-addresses)
+- A class-name probe scans untouched BSS, or a constructor matcher crosses an authenticated return. → [Imported matcher bounds and authenticated returns](../reference/memory.md#imported-matcher-bounds-and-authenticated-returns)
 
 ## Threads
 
@@ -617,6 +618,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - A missing mount name can crash a mount or commit. An empty name can register an inaccessible mount and a long name can alias a shorter one. → [Invalid mount names reach save handling](../reference/services.md#invalid-mount-names-reach-save-handling)
 - A handheld game sizes the swapchain for 720p or docked output stays at 1080p. → [The Switch 2 Vulkan surface disagrees with the selected display](../reference/services.md#the-switch-2-vulkan-surface-disagrees-with-the-selected-display)
 - A game opens a socket through the SDK but libc cannot set its flags or close it. Offline calls leave libc errno unchanged. → [POSIX operations on host socket descriptors](../reference/services.md#posix-operations-on-host-socket-descriptors)
+- nnMain gets no argc/argv or a display-resolution signal remains set after a wait. → [Imported bootstrap arguments and display-event clearing](../reference/services.md#imported-bootstrap-arguments-and-display-event-clearing)
 
 ## Movies
 
@@ -730,6 +732,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - An empty stream waits indefinitely for permission to write its first block. → [OutputStream startup event](../reference/audio.md#outputstream-startup-event)
 - Audio repeatedly falls silent even with a small reported burst. → [Short AAudio callbacks drain a normal mixer period](../reference/audio.md#short-aaudio-callbacks-drain-a-normal-mixer-period)
 - The volume buttons move the main slider but the game stays audible at zero. More presses at the end of the range can change the sound. → [Game volume follows the other screen on AYN Thor](../reference/audio.md#game-volume-follows-the-other-screen-on-ayn-thor)
+- An SDK 7 command is mistaken for DeviceSink, or a named hardware Opus finalizer enters the original SDK service path. → [Imported sink shape and named Opus finalization](../reference/audio.md#imported-sink-shape-and-named-opus-finalization)
 
 ## Frame rate
 
@@ -1575,6 +1578,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - a shader that writes an output vector from registers that run into RZ left the components from RZ on as they were: in a geometry shader that emits in a loop, the previous emit's values, or undefined values on the first emit. Xenoblade Chronicles 3 - Nintendo Switch 2 Edition's particle spawn geometry shader writes its new particles this way: where its points are captured by transform feedback, new particles take garbage positions and parameters. → [Vector attribute stores from RZ kept the old components](../reference/shaders.md#vector-attribute-stores-from-rz-kept-the-old-components)
 - The GPU stalls on a compute dispatch early in startup. → [Workgroup barriers after lane exits](../reference/shaders.md#workgroup-barriers-after-lane-exits)
 - A shader declaring 4,752 bytes gets space for only 1,024 words. → [NVN2 compute spills exceed a fixed 4 KiB private array](../reference/shaders.md#nvn2-compute-spills-exceed-a-fixed-4-kib-private-array)
+- Subgroup rewrites keep a variable for a literal with the same numeric value, or drop a capability still needed by a copied built-in. → [Single-lane subgroup IDs and literals](../reference/shaders.md#single-lane-subgroup-ids-and-literals)
 
 ## Cheats on a Switch
 

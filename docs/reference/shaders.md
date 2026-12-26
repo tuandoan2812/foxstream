@@ -2545,3 +2545,10 @@ The opcode fixtures exercise these forms and check the emitted SPIR-V.
 - **Cause:** Compute jobs omitted the per-thread byte count, leaving the translator at its default.
 - **Fix:** Read the per-thread value at control offset 0x68 and size the private array accordingly. Zero or missing sizes retain the fallback.
 - **Found on:** Synthetic Ampere local stores and loads in `test_dmsh_cs_lmem.py`.
+
+### Single-lane subgroup IDs and literals
+
+- **Symptom:** Subgroup rewrites keep a variable for a literal with the same numeric value, or drop a capability still needed by a copied built-in.
+- **Cause:** Instruction words were treated as IDs without operand grammar.
+- **Fix:** Use the Peanuts operand walker, preserve live subgroup declarations, and remove declarations only after their uses are rewritten. Unknown layouts stay conservative.
+- **Found on:** Peanuts #3122; synthetic literal-ID and copied-built-in tests reproduce a failure before the port and pass afterwards on Android. Structural tests only: spirv-val and gameplay validation are pending.

@@ -4,13 +4,17 @@
 #define NVN_DPOOL_H
 
 #define NVN_NDPOOL 16
+// CPU registration IDs span every simultaneously live pool. This is separate
+// from the driver's descriptor-array limit: ordinary bindings resolve a state
+// from this registry and pass the VkSampler directly.
+#define NVN_SAMPLER_REGISTRY_CAP (NVN_NDPOOL * 4096)
 typedef struct { const void *pool; int base, cap, count; } nvn_dpool_ent;   // cap: rounded range size; count: live guest slots; pool NULL: a free range
 typedef struct { nvn_dpool_ent e[NVN_NDPOOL]; int n, next; } nvn_dpool_tab;   // n ranges made, next: where a new one starts (the table's size)
 
 // Reserve the all-ones 20-bit texture ID for overflow in multi-pool numbering. A full-size
-// texture pool at base zero can address its last slot directly. The replay's sampler table has 16K slots.
+// texture pool at base zero can address its last slot directly.
 static inline int nvn_dpool_add(nvn_dpool_tab *t, const void *pool, int n, int tex) {
-    const int limit = tex ? (1 << 20) : (1 << 14);
+    const int limit = tex ? (1 << 20) : NVN_SAMPLER_REGISTRY_CAP;
     if (!pool || n <= 0 || n > (tex ? limit : 4096)) return -1;
     int need = (n + 255) & ~255, fit = -1;
     for (int i = 0; i < t->n; i++) {

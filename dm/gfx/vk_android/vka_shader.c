@@ -147,8 +147,23 @@ static void mod_lib_load(void) {
     VLOG("mod shader library: %u shaders, searched after the game library", g_mod_lib.h->entry_count);
 }
 
+// The older NVN2 frontend was not told about push block 1. Its compute
+// descriptors can point at image slots instead of separate texture slots.
+// Rebuild those entries from the program before dispatching; graphics and
+// Maxwell libraries keep their existing compatibility path.
+static const dmsh_vk_entry *epoch_find(const vka_shlib *lib, uint64_t key) {
+    const dmsh_vk_entry *entry = lib->h ? vka_shlib_find(lib, key) : NULL;
+    if (entry && entry->stage == DMSH_VK_STAGE_CS && !strncmp(DM_GAME_ID, "04", 2)
+            && strncmp(lib->h->chain, DMSH_CHAIN, sizeof lib->h->chain) && layer_root()) {
+        static _Atomic int noted;
+        if (!atomic_exchange(&noted, 1)) VLOG("older NVN2 compute shaders are rebuilt before dispatch (push-block layout changed)");
+        return NULL;
+    }
+    return entry;
+}
+
 static const dmsh_vk_entry *mod_find(uint64_t key) {
-    return g_mod_lib.h ? vka_shlib_find(&g_mod_lib, key) : NULL;
+    return epoch_find(&g_mod_lib, key);
 }
 
 static void sibling_lib_load(void) {
@@ -177,7 +192,7 @@ static void sibling_lib_load(void) {
 
 static const vka_shlib *sibling_find(uint64_t key) {
     for (unsigned i = 0; i < g_sibling_count; ++i)
-        if (vka_shlib_find(&g_sibling_lib[i], key)) return &g_sibling_lib[i];
+        if (epoch_find(&g_sibling_lib[i], key)) return &g_sibling_lib[i];
     return NULL;
 }
 
@@ -1395,7 +1410,7 @@ static int miss_note(const prog_t *p, unsigned i, uint64_t key) {   // 1 = a key
 // DM_VK_LAYER_DROP=<n> (a test): the prepared library is taken to lack the keys whose value mod 1000 is below n, so the layer's whole path runs on a game that lacks nothing
 static const dmsh_vk_entry *main_find(uint64_t key) {
     static int drop = -1; if (drop < 0) { const char *e = getenv("DM_VK_LAYER_DROP"); drop = e ? atoi(e) : 0; }
-    const dmsh_vk_entry *en = vka_shlib_find(&g_lib, key);
+    const dmsh_vk_entry *en = epoch_find(&g_lib, key);
     return en && drop > 0 && (int)(key % 1000) < drop ? NULL : en;
 }
 // DM_VK_LAYER_DIR=<folder> (restart): the layer's folder instead of $DM_TEMP/shader_layer (the launcher may keep it in the pack, past the game's temp files being cleared)

@@ -79,6 +79,15 @@ interface PackEngine {
             throw new IllegalStateException(e);
         }
     }
+
+    /** Every layer run resets the profile search path; a previous game's overlay must not leak. */
+    static void selectGame(String id) {
+        setenv("DM_GAME", id);
+        Profile p = Profile.of(id);
+        boolean runtime = p != null && p.runtime;
+        setenv("DM_GAMES_DIR", runtime ? Profile.runtimeRoot.getPath() : "");
+        setenv("DM_GAMES_FIRST", runtime ? "1" : "");
+    }
 }
 
 /**

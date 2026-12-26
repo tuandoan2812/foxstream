@@ -139,7 +139,7 @@ typedef struct { CB_FIELD VkPipelineStageFlags s, d; VkDependencyFlags f; uint32
 typedef struct { CB_FIELD VkBuffer s, d; uint32_t n; const VkBufferCopy *r; } r_cpb;
 typedef struct { CB_FIELD VkBuffer d; VkDeviceSize o, n; const void *p; } r_upd;
 typedef struct { CB_FIELD VkBuffer d; VkDeviceSize o, n; uint32_t v; } r_fill;
-typedef struct { CB_FIELD VkBuffer b; VkImage im; VkImageLayout l; uint32_t n; const VkBufferImageCopy *r; } r_b2i;
+typedef struct { CB_FIELD VkBuffer b; VkImage im; VkImageLayout l; uint32_t n; const VkBufferImageCopy *r; void *caller; } r_b2i;
 typedef struct { CB_FIELD VkImage s, d; VkImageLayout sl, dl; uint32_t n; const void *r; VkFilter f; } r_i2i;   // copy, blit, resolve
 typedef struct { CB_FIELD VkImage im; VkImageLayout l; VkClearValue v; uint32_t n; const VkImageSubresourceRange *r; } r_clr;
 typedef struct { CB_FIELD uint32_t na, nr; const VkClearAttachment *a; const VkClearRect *r; } r_clra;
@@ -192,11 +192,11 @@ static void VKAPI_CALL e_vkCmdFillBuffer(VkCommandBuffer cb, VkBuffer d, VkDevic
 }
 static void VKAPI_CALL e_vkCmdCopyBufferToImage(VkCommandBuffer cb, VkBuffer b, VkImage im, VkImageLayout l, uint32_t n, const VkBufferImageCopy *rg) {
     DIRECT(vkCmdCopyBufferToImage, cb, b, im, l, n, rg);
-    BEGIN(r_b2i, E_vkCmdCopyBufferToImage, A8(n * sizeof *rg)); r->b = b; r->im = im; r->l = l; r->n = n; r->r = (void *)cpy(&at, rg, n * sizeof *rg); END();
+    BEGIN(r_b2i, E_vkCmdCopyBufferToImage, A8(n * sizeof *rg)); r->b = b; r->im = im; r->l = l; r->n = n; r->r = (void *)cpy(&at, rg, n * sizeof *rg); r->caller = __builtin_return_address(0); END();
 }
 static void VKAPI_CALL e_vkCmdCopyImageToBuffer(VkCommandBuffer cb, VkImage im, VkImageLayout l, VkBuffer b, uint32_t n, const VkBufferImageCopy *rg) {
     DIRECT(vkCmdCopyImageToBuffer, cb, im, l, b, n, rg);
-    BEGIN(r_b2i, E_vkCmdCopyImageToBuffer, A8(n * sizeof *rg)); r->b = b; r->im = im; r->l = l; r->n = n; r->r = (void *)cpy(&at, rg, n * sizeof *rg); END();
+    BEGIN(r_b2i, E_vkCmdCopyImageToBuffer, A8(n * sizeof *rg)); r->b = b; r->im = im; r->l = l; r->n = n; r->r = (void *)cpy(&at, rg, n * sizeof *rg); r->caller = __builtin_return_address(0); END();
 }
 static void VKAPI_CALL e_vkCmdCopyImage(VkCommandBuffer cb, VkImage s, VkImageLayout sl, VkImage d, VkImageLayout dl, uint32_t n, const VkImageCopy *rg) {
     DIRECT(vkCmdCopyImage, cb, s, sl, d, dl, n, rg);
@@ -484,6 +484,18 @@ static void crash_note(void *addr) {
     int id = atomic_load_explicit(&g_running, memory_order_relaxed); const hdr *h = atomic_load_explicit(&g_cur, memory_order_relaxed);
     if (id < 0 || !h) { fprintf(stderr, "[dm] fault encoder: on the encoder thread between calls\n"); return; }
     fprintf(stderr, "[dm] fault encoder: on the encoder thread in %s (record %d)\n", id < E_N ? g_enc_name[id] : "?", id);
+    if (id == E_vkCmdCopyBufferToImage || id == E_vkCmdCopyImageToBuffer) {
+        const r_b2i *r = (const r_b2i *)h;
+        fprintf(stderr, "[dm] fault encoder: copy buffer %#llx image %#llx layout %u regions %u enqueued from %p\n",
+                (unsigned long long)(uint64_t)r->b, (unsigned long long)(uint64_t)r->im, r->l, r->n, r->caller);
+        for (uint32_t i = 0; i < r->n && i < 4; i++) {
+            const VkBufferImageCopy *c = &r->r[i];
+            fprintf(stderr, "[dm] fault encoder: region %u buffer +%llu rows %u height %u aspect %#x mip %u layer %u+%u offset %d,%d,%d extent %ux%ux%u\n",
+                    i, (unsigned long long)c->bufferOffset, c->bufferRowLength, c->bufferImageHeight, c->imageSubresource.aspectMask,
+                    c->imageSubresource.mipLevel, c->imageSubresource.baseArrayLayer, c->imageSubresource.layerCount,
+                    c->imageOffset.x, c->imageOffset.y, c->imageOffset.z, c->imageExtent.width, c->imageExtent.height, c->imageExtent.depth);
+        }
+    }
     if (id == E_vkCmdBeginRenderPass) {
         const r_rpb *r = (const r_rpb *)h;
         fprintf(stderr, "[dm] fault encoder: vkCmdBeginRenderPass render pass %#llx framebuffer %#llx area %ux%u at %d,%d, %u clear values, %u views (imageless: %s)\n",

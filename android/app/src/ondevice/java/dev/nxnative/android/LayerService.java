@@ -202,7 +202,7 @@ public final class LayerService extends Service {
                 nupFd = PickedNup.toolsFd(this, dump, nupFds);
             } catch (java.io.IOException e) { Log.w(TAG, "starter set: " + e.getMessage()); return; }
         }
-        PackEngine.setenv("DM_GAME", game);
+        PackEngine.selectGame(game);
         PackEngine.setenv("J", "1");
         PackEngine.setenv("DM_NUP_FD", nupFd);
         PackEngine.setenv("TMPDIR", getCacheDir().getPath());
@@ -230,7 +230,7 @@ public final class LayerService extends Service {
         if (prof == null || PackLock.layerStopAsked()) return;
         String nupFd = "";
         if (Nup.picked(dump)) nupFd = PickedNup.toolsFd(this, dump, nupFds);
-        PackEngine.setenv("DM_GAME", game);
+        PackEngine.selectGame(game);
         PackEngine.setenv("J", "1");
         PackEngine.setenv("DM_NUP_FD", nupFd);
         PackEngine.setenv("XLATE", "libdmsh_xlate.so");
@@ -283,7 +283,7 @@ public final class LayerService extends Service {
         }
         PackEngine engine = PackEngine.create(this);
         if (engine.simulated() || mods.length == 0 || PackLock.layerStopAsked()) return null;
-        PackEngine.setenv("DM_GAME", game);
+        PackEngine.selectGame(game);
         PackEngine.setenv("DM_NUP_FD", Nup.picked(dump) ? PickedNup.toolsFd(this, dump, nupFds) : "");
         PackEngine.setenv("TMPDIR", cache.getPath());
         int status = engine.runWithDecoder(this, game, pack, "dm/tools/mod_code.py",
@@ -323,7 +323,7 @@ public final class LayerService extends Service {
                     && root.equals(parent.getParentFile().getParentFile()))) return null;
             args.add(mod.getPath());
         }
-        PackEngine.setenv("DM_GAME", game);
+        PackEngine.selectGame(game);
         PackEngine.setenv("J", "1");
         PackEngine.setenv("XLATE", "libdmsh_xlate.so");
         PackEngine.setenv("SPIRV_VAL", "libSPIRV-Tools-shared.so");
@@ -342,7 +342,7 @@ public final class LayerService extends Service {
     private void build(String game, File root, long maxBytes, int procs, String keptDir, boolean verify) throws java.io.IOException {
         PackEngine engine = PackEngine.create(this);
         if (engine.simulated()) return;
-        PackEngine.setenv("DM_GAME", game);   // (shader_split.py reads the profile when it is imported)
+        PackEngine.selectGame(game);   // (shader_split.py reads the profile when it is imported)
         PackEngine.setenv("XLATE", "libdmsh_xlate.so");
         PackEngine.setenv("SPIRV_VAL", "libSPIRV-Tools-shared.so");
         PackEngine.setenv("DMSH_VK_XLATE_J", Integer.toString(procs));     // the game is running: one or two translator calls at a time and as many workers (LayerGuard.procs)

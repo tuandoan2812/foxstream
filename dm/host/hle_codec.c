@@ -69,6 +69,11 @@ HLE_FORCE("_ZN2nn5codec27FinalizeHardwareOpusDecoderEPNS0_23HardwareOpusDecoderT
     void (*f)(void *) = opus_fn("_ZN2nn5codec19FinalizeOpusDecoderEPNS0_15OpusDecoderTypeE");
     void *s = objmap_del(hw); if (s) { f(s); free(s); opus_event("finalized", "older", -1); }
 }
+// A named HardwareOpusDecoder::Finalize receives the class object; its decoder state is at +8.
+// Portal Knights (SDK 9.3.1) calls this symbol directly after the host initializes that state.
+HLE_FORCE("_ZN2nn5codec19HardwareOpusDecoder8FinalizeEv", "hwopus service; software OpusDecoder", void, h_codec_HwOpusClassFini, void *self) {
+    h_codec_HwOpusFini((char *)self + 8);
+}
 HLE_FORCE("_ZN2nn5codec32GetHardwareOpusDecoderSampleRateEPKNS0_23HardwareOpusDecoderTypeE", "hwopus service; software OpusDecoder", int, h_codec_HwOpusRate, const void *hw) {
     int (*f)(const void *) = opus_fn("_ZN2nn5codec24GetOpusDecoderSampleRateEPKNS0_15OpusDecoderTypeE"); return f(opus_soft(hw));
 }

@@ -428,10 +428,20 @@ final class Ondevice {
     }
 
     static void survey(MainActivity a, File dump, String title, String name) {
+        survey(a, dump, title, name, false);
+    }
+
+    static void survey(MainActivity a, File dump, String title, String name, boolean activate) {
+        survey(a, dump, title, name, activate, () -> a.addPreparedProfile(dump));
+    }
+
+    static void survey(MainActivity a, File dump, String title, String name, boolean activate, Runnable prepared) {
         class SurveyConnection implements ServiceConnection {
             private boolean bound;
+            private Ui.Working progress;
 
             void start() {
+                if (activate) progress = new Ui.Working(a, Tx.s(R.string.common_preparing), name == null ? dump.getName() : name, false);
                 bound = a.bindService(new Intent(a, PackService.class), this, Context.BIND_AUTO_CREATE);
                 if (!bound) done(false, Tx.s(R.string.prepare_survey_busy));
                 else android.widget.Toast.makeText(a, Tx.s(R.string.prepare_survey_running), android.widget.Toast.LENGTH_SHORT).show();
@@ -439,7 +449,9 @@ final class Ondevice {
 
             private void done(boolean success, String detail) {
                 if (bound) { bound = false; a.unbindService(this); }
+                if (progress != null) { progress.close(); progress = null; }
                 if (a.isFinishing() || a.isDestroyed()) return;
+                if (success && activate) { prepared.run(); return; }
                 Ui.explain(a, Tx.s(success ? R.string.prepare_survey_done : R.string.prepare_survey_failed),
                         success ? Tx.s(R.string.prepare_survey_profile_build) : "", detail)
                         .setPositiveButton(android.R.string.ok, null).show();
@@ -457,6 +469,7 @@ final class Ondevice {
                 args.putString("dump", dump.getPath());
                 args.putString("title", title);
                 args.putString("name", name);
+                args.putBoolean("activate", activate);
                 request.setData(args);
                 try { new Messenger(binder).send(request); }
                 catch (RemoteException e) { done(false, e.getMessage()); }

@@ -444,6 +444,7 @@ final class DumpLayout {
             return other.equals(f.titleId) ? Profile.missing(f.titleId, null) : Profile.notIncluded(f.titleId, null);
         }
         Map<Long, Map<String, String>> builds = prof.buildMap();
+        if (prof.runtime) f.untested = true;
         for (int i = have.size() - 1; i >= 0 && f.version < 0; i--) {
             long v = have.get(i);
             for (Map.Entry<Long, Map<String, String>> row : builds.entrySet()) {
