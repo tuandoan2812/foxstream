@@ -1649,6 +1649,7 @@ static int copy_t2t_blocks(vka_img *s, vka_img *d, const VkImageCopy *r) {
     return 1;
 }
 
+#include "vka_t2tcolour.h"
 static void copy_t2t(const p_copy_t2t *c) {
     if (!c->src || !c->dst) return;
     vka_img *s = vka_tex_get(c->src, g_cb), *d = vka_tex_get(c->dst, g_cb);
@@ -1664,6 +1665,33 @@ static void copy_t2t(const p_copy_t2t *c) {
     int s3 = s->depth > 1, d3 = d->depth > 1, nz = c->sr.depth > 0 ? c->sr.depth : 1;
     VkImageSubresourceLayers ss = {sa, sl, s3 ? 0 : sz0 + (uint32_t)c->sr.zoffset, s3 ? 1 : (uint32_t)nz}, ds = {sa, dl, d3 ? 0 : dz0 + (uint32_t)c->dr.zoffset, d3 ? 1 : (uint32_t)nz};
     if (ss.baseArrayLayer + ss.layerCount > s->layers || ds.baseArrayLayer + ds.layerCount > d->layers) { VRED_ONCE("texture copy layers out of range"); return; }
+    vka_fmt sf, df;
+    int colour = sa == VK_IMAGE_ASPECT_COLOR_BIT && s->f.kind == 0 && d->f.kind == 0 && s->f.bw == 1 && d->f.bw == 1 && s->samples == 1 && d->samples == 1;
+    if (colour && VKA_ENV("DM_VK_COPY_COLOUR_VIEW", 1) &&
+        vka_fmt_of(c->has_sv && c->sv.set_format ? c->sv.format : c->src->d.format, &sf) &&
+        vka_fmt_of(c->has_dv && c->dv.set_format ? c->dv.format : c->dst->d.format, &df) && sf.kind == 0 && df.kind == 0 &&
+        (sf.view != s->f.vk || df.view != d->f.vk)) {
+        int exact = c->sr.width == c->dr.width && c->sr.height == c->dr.height &&
+            !(c->flags & (NVN_COPY_FLAGS_MIRROR_X_BIT | NVN_COPY_FLAGS_MIRROR_Y_BIT | NVN_COPY_FLAGS_MIRROR_Z_BIT));
+        // Identical logical views can retain a plain byte copy. Otherwise use
+        // the NVN views: sRGB textures are backed by UNORM VkImages, whose blit
+        // cannot perform the texture's required decode/encode conversion.
+        if (!(exact && sf.view == df.view && s->f.vk == d->f.vk)) {
+            int x0 = c->sr.xoffset, y0 = c->sr.yoffset, x1 = x0 + c->sr.width, y1 = y0 + c->sr.height, t;
+            if (c->flags & NVN_COPY_FLAGS_MIRROR_X_BIT) { t = x0; x0 = x1; x1 = t; }
+            if (c->flags & NVN_COPY_FLAGS_MIRROR_Y_BIT) { t = y0; y0 = y1; y1 = t; }
+            int linear = !!(c->flags & NVN_COPY_FLAGS_LINEAR_FILTER_BIT);
+            if (t2t_colour_draw(s, d, sf.view, df.view, ss, ds, x0, y0, x1, y1,
+                    (VkRect2D){{c->dr.xoffset, c->dr.yoffset}, {(uint32_t)c->dr.width, (uint32_t)c->dr.height}}, linear)) {
+                static _Atomic int logged;
+                if (atomic_fetch_add(&logged, 1) < 8) VLOG("colour copy NVN %#x -> %#x: views %d -> %d over images %d -> %d (sRGB %d -> %d)",
+                    c->src->d.format, c->dst->d.format, sf.view, df.view, s->f.vk, d->f.vk, sf.srgb, df.srgb);
+                vka_fgui_t2t(s, d, c->sr.xoffset, c->sr.yoffset, c->dr.xoffset, c->dr.yoffset, c->dr.width, c->dr.height, c->flags, "colour view draw");
+                vka_img_written_lv(d, dl < 32 ? 1u << dl : ~0u); g_stat_ops++; vka_barrier(g_cb); return;
+            }
+            VRED_ONCE("colour copy NVN %#x -> %#x: logical view draw unavailable; backing-format copy", c->src->d.format, c->dst->d.format);
+        }
+    }
     if (c->flags & DM_COPY_RESOLVE && s->samples > 1 && d->samples == 1) {
         // Downsample resolves the part both textures have: the extent is the smaller of the two rectangles, kept inside both images' levels. The recording names
         // each whole texture (rec_downsample), and a game may resolve a larger multisample target into a smaller texture: Digimon Story Time Stranger keeps its 4x

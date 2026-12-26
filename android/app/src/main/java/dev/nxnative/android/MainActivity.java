@@ -3179,7 +3179,7 @@ public final class MainActivity extends Activity {
         if (!pack.titleId.equals(id)) return "The setup is for " + pack.titleId + ", the game " + (Nup.isNup(game) ? Nup.word(game) : "folder") + " holds " + id + ".";
         String why = Profile.missing(id, pack.name.isEmpty() ? null : pack.name);
         if (why != null) return why;
-        if (Nup.isNup(game)) {
+        if (Nup.isNup(game) || NspDirect.isDirect(game)) {
             String romfs;
             try { romfs = pack.romfsPath(game); } catch (IOException e) { return Tx.s(R.string.err_game_cannot_be_used, game.getName(), e.getMessage()); }
             if (romfs == null) return Tx.s(R.string.err_game_has_no_romfs, game.getName(), pack.romfsSelector(), pack.version);

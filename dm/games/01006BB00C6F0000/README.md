@@ -62,6 +62,10 @@ Game-specific findings; the general host changes they led to are listed under [F
 
 ## Found on this game
 
+- **Resolved on Android:** [Direct NSP reader flag collision](../../../docs/reference/packing.md#direct-nsp-entries-select-the-nx-archive-reader) and [Direct cover/frontend admission](../../../docs/reference/packing.md#direct-nsp-cards-have-no-icon-and-frontend-rejects-their-romfs). Base plus update 1.1.0 reaches the opening with its cover on the system driver and Turnip R4; extended gameplay verification remains open.
+
+- **Android colour conversion:** [Colour copies through logical sRGB views](../../../docs/reference/rendering.md#colour-copies-through-logical-srgb-views-android) fixes the dark, saturated scene left after the HDR raw-copy fix. Mabe Village gameplay checked on Turnip R4 and the system driver, with a live off/on comparison on Turnip; full console colour/effect comparison remains open.
+
 General host changes first needed here; each applies to every game:
 
 - **Modules back to back in load order** (`loader.c` module arena, `DM_MODULE_ARENA`): [Modules mapped apart: a read past a module's end faults (Android)](../../../docs/reference/memory.md#modules-mapped-apart-a-read-past-a-modules-end-faults-android).

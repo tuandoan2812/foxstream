@@ -124,7 +124,7 @@ public final class FrontendLaunch extends Activity {
         try {
             p = Pack.read(packDir);
             if (!p.titleId.equalsIgnoreCase(id)) return null;
-            if (Nup.isNup(game) ? p.romfsPath(game) == null : p.romfs(game) == null) return null;
+            if (p.romfsPath(game) == null) return null;
         } catch (IOException e) {
             return null;
         }

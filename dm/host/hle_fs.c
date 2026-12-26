@@ -1427,6 +1427,8 @@ void dm_fs_time(uint64_t *open_ns, uint64_t *read_ns, uint64_t *read_bytes) {
 // Checked once per entry, at its first open or entry type (4 bytes); DM_ROMFS_ZSTD_CHECK=0 serves such files as stored
 #define IMG_ENT_ZCHECKED 0x10   // in memory only: the zstd head check has run for this entry
 #define IMG_ENT_BADZSTD  0x20   // in memory only: ... and found no zstd frame at the start
+_Static_assert((IMG_ENT_NSP & (IMG_ENT_DAMAGED | IMG_ENT_REPORTED | IMG_ENT_ZSTD | IMG_ENT_NX | IMG_ENT_LZ4B | IMG_ENT_ZCHECKED | IMG_ENT_BADZSTD)) == 0,
+               "Direct NSP entries must not select another image reader or overlap runtime flags");
 #ifndef DM_GAME_ROMFS_SUBST
 #define DM_GAME_ROMFS_SUBST ""
 #endif

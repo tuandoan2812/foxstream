@@ -278,16 +278,22 @@ static void extract_control_nacp(const NxTitle *t, const char *ver_dir) {
     if (rsec >= 0) {
         NxNode *root = nx_romfs_tree(&ctrl, rsec);
         if (root) {
-            NxNode *nacp = nx_node_find(root, "control.nacp");
-            if (nacp && !nacp->is_dir && nacp->size > 0 && nacp->size <= (1u << 20)) {
-                char cdir[1400], dst[1400];
-                if (snprintf(cdir, sizeof cdir, "%s/control", ver_dir) < (int)sizeof cdir &&
-                    snprintf(dst, sizeof dst, "%s/control/control.nacp", ver_dir) < (int)sizeof dst &&
-                    !mkdirs_p(cdir)) {
+            // The launcher reads icons from this same control folder (Nacp.icon).
+            // Keep every language so its normal language/fallback selection works.
+            char cdir[1400];
+            if (snprintf(cdir, sizeof cdir, "%s/control", ver_dir) < (int)sizeof cdir && !mkdirs_p(cdir))
+                for (int i = 0; i < root->nkids; i++) {
+                    NxNode *f = root->kids[i];
+                    size_t nl = strlen(f->name);
+                    int nacp = !strcmp(f->name, "control.nacp");
+                    int icon = nl > 9 && !strncmp(f->name, "icon_", 5) && !strcmp(f->name + nl - 4, ".dat") &&
+                               !strchr(f->name, '/') && !strchr(f->name, '\\');
+                    if (f->is_dir || (!nacp && !icon) || !f->size || f->size > (1u << 20)) continue;
+                    char dst[1800];
+                    if (snprintf(dst, sizeof dst, "%s/%s", cdir, f->name) >= (int)sizeof dst) continue;
                     long long dummy = 0;
-                    (void)write_node_file(nacp, dst, &dummy, (long long)nacp->size, NULL, NULL);
+                    (void)write_node_file(f, dst, &dummy, (long long)f->size, NULL, NULL);
                 }
-            }
             nx_node_free(root);
         }
     }

@@ -29,7 +29,7 @@
 #include <string.h>
 #include "../host/romfs_image.h"
 
-#define IMG_ENT_NSP 8        // in memory only (an image over dumps): a = the file's offset in its NCA section
+#define IMG_ENT_NSP 0x80     // in memory only (an image over dumps): a = the file's offset in its NCA section; 0x08 is IMG_ENT_NX
 #define PN_NSP_FILES 4
 
 #ifdef __cplusplus

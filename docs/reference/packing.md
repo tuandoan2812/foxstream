@@ -77,6 +77,21 @@
 
 ## RomFS images
 
+### Direct NSP entries select the NX archive reader
+
+- **Symptom:** A Direct NSP launch mounts its index and crashes immediately in the host while reading a file, before normal game rendering.
+- **Cause:** `IMG_ENT_NSP` and `IMG_ENT_NX` both used `0x08`. `h_fs_ReadFile` tested NX first, treating the NSP file's section offset as an NX file-table index and the NSP auxiliary state as `nx_aux`.
+- **Fix:** Assign `IMG_ENT_NSP` the unused `0x80` bit and assert in `hle_fs.c` that it overlaps neither another reader flag nor a runtime status bit. `t_nsp_dispatch.c` exercises the real host read path with a large synthetic offset, range clamping and EOF.
+- **Found on:** [Link's Awakening](../../dm/games/01006BB00C6F0000/README.md#found-on-this-game), Direct base plus update 1.1.0 on Android. The corrected host reads the 4,006-entry index and reaches the opening on both the system driver and Turnip R4.
+
+### Direct NSP cards have no icon and frontend rejects their RomFS
+
+- **Symptom:** A Direct game has a letter placeholder instead of its cover; adding it through the frontend reports no RomFS despite a valid `nsp-direct.tsv`.
+- **Cause:** Direct extraction kept only `control.nacp`, omitting `icon_*.dat`. Frontend and Home admission also checked the folder-only `Pack.romfs` instead of `Pack.romfsPath`, which understands the Direct manifest.
+- **Fix:** Extract bounded, plain-named language icons beside the NACP and use the format-aware path for admission. Existing extracted folders need their control metadata extracted again; this does not require rebuilding shaders. The native control fixture tests two icon languages and rejects unrelated, oversized and path-containing entries.
+- **Found on:** [Link's Awakening](../../dm/games/01006BB00C6F0000/README.md#found-on-this-game), Direct update 1.1.0: the new extraction supplies all available language icons and the launcher displays its cover.
+
+
 ### RomFS folder transfers fail or leave stale game files
 
 - **Symptom:** `devicectl` copying a large RomFS folder fails with POSIX error 24 (`EMFILE`) or spends most of its time on small files; deleting an old folder during iOS startup hits the launch watchdog. A push after changing extracted files can also keep sending old assets if an image is reused solely because it exists.
