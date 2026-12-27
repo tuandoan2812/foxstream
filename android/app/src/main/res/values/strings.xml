@@ -1777,4 +1777,25 @@
     <string name="home_pipeline_empty">No recorded draws yet. Play this game with pipeline learning enabled, then try again.</string>
     <string name="home_pipeline_error">Could not export pipelines.</string>
     <string name="home_pipeline_saved">Pipeline list saved.</string>
+    <string name="compat_title">Automatic compatibility</string>
+    <string name="compat_actions">Actions</string>
+    <string name="compat_rule_compute">Trial: wait for compute shaders instead of skipping their work.</string>
+    <string name="compat_rule_draws">Trial: keep draws needed by later rendering work.</string>
+    <string name="compat_rule_memory">Trial: compile pipelines one at a time to reduce simultaneous allocations.</string>
+    <string name="compat_explain">Diagnostics only by default. Choose Try a fix to authorize one trial on the next Play for this exact configuration. A failed or inconclusive trial needs another request; there is no automatic next candidate. Only a setting you confirmed correct can be reused automatically. Your manual settings win. Stop after at least 20 seconds of visible play before confirming picture and gameplay here. Saves and game code are not changed.</string>
+    <string name="compat_awaiting">Trial stopped with frame progress. Please confirm picture and gameplay.</string>
+    <string name="compat_confirmed">You confirmed this setting for this exact configuration.</string>
+    <string name="compat_unvalidated">Trial stopped too soon to confirm. You may reject a wrong picture now, or request another trial to observe longer.</string>
+    <string name="compat_rolled_back">The trial was rejected or interrupted. Its setting will not be reused.</string>
+    <string name="compat_running">A run is in progress or ended without a final record. An interrupted trial rolls back on the next Play.</string>
+    <string name="compat_observing">Diagnostics only: collecting evidence without changing settings.</string>
+    <string name="compat_try_next">Try a fix for this game on the next Play</string>
+    <string name="compat_requested">One trial requested for the next Play of this exact configuration. A matching rule is still required.</string>
+    <string name="compat_original_settings">Use original settings: diagnostics only</string>
+    <string name="compat_picture_correct">Confirm trial: picture and gameplay are correct</string>
+    <string name="compat_picture_wrong">Reject setting: picture or gameplay is wrong</string>
+    <string name="compat_copy">Copy local diagnostic report</string>
+    <string name="compat_reset">Reset trials for this configuration</string>
+    <string name="compat_storage_error">Compatibility records could not be read. Your original settings are retained.</string>
+    <string name="compat_stop_or_no_trial">Run the game once to identify its configuration, then stop before changing trials. Confirmation requires a completed trial with at least 20 seconds of frame progress.</string>
 </resources>

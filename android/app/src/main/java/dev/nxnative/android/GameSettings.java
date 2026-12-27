@@ -352,6 +352,11 @@ final class GameSettings {
                     .toggle(a, on, (b, x) -> { Edition.set(a, card.titleId, x); again.run(); });
             ed.addView(s.view);
         }
+        if (tab.equals(GAME)) {
+            LinearLayout compatibility = Ui.add(content, Ui.listCard(a), 12);
+            compatibility.addView(new Ui.Setting(a, "🔧", Tx.s(R.string.compat_title),
+                    v -> CompatTrials.show(a, id)).chevron(a).view);
+        }
         if (tab.equals(GAME) && ExperimentalGames.available()) {
             String selected = ExperimentalGames.selectedId(a, card);
             if (ExperimentalGames.contains(selected)) {

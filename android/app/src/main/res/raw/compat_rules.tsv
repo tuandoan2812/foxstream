@@ -1,0 +1,5 @@
+foxstream-compat-1	id	revision	branch	build	signal	setting	value	source
+# Data-only trials for documented lost-work and host allocation failures. No FPS or black-screen guesses.
+wait_compute_pipeline	1	any	*	async_compute_lost	DM_VK_CS_ASYNC	0	docs/env_switches.tsv DM_VK_CS_ASYNC
+keep_dependency_draws	1	any	*	async_graphics_lost	DM_VK_PSO_DROP	0	docs/env_switches.tsv DM_VK_PSO_DROP
+serialize_pipeline_allocations	1	any	*	pipeline_host_memory	DM_VK_PSO_ASYNC	0	docs/env_switches.tsv DM_VK_PSO_ASYNC

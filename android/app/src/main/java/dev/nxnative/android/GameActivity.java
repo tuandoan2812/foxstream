@@ -1385,8 +1385,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                     || (modCodeDir != null && env.stream().anyMatch(line -> line.startsWith("DM_PATCH_VARIANT=") && !line.endsWith("=")))))
                 throw new IOException(Tx.s(R.string.game_mod_code_failed));
             String[] args = {"nxhost", program == 0 && modCodeDir != null ? modCodeDir : packDir.getPath()};
+            env.addAll(CompatTrials.begin(this, id, program, pack, log, rFacts, env, user));
             int r = Native.start(args, env.toArray(new String[0]), AdvancedSettings.envEcho(this, KNOWN_SWITCHES, env, userFrom, userTo), log.getPath(), files.getPath());
             if (r != 0) throw new IOException("the host did not start (" + r + Native.startError(r) + ")");
+            CompatTrials.started();
             AlbumExport.watch(this, album, bootName, id);   // pictures the game saves to the console album go to the gallery (Pictures/<app>/<game>)
             // Rumble (Game settings, Settings) once the host has its environment and the log (Native.start): its DM_RUMBLE / DM_RUMBLE_GAIN are read then, and the
             // setup lines reach the game's log. Pads registered before get their vibrator now
@@ -1560,6 +1562,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
      * this game's host (the next Play of another game would land in it, Native.load) and the save's lock
      */
     private void fail(String why) {
+        CompatTrials.finish(false);
         Ui.gameDialog(this).setTitle(Tx.s(R.string.err_cannot_start_name, getIntent().getStringExtra("name"))).setMessage(why)
                 .setPositiveButton(android.R.string.ok, (d, w) -> end()).setCancelable(false).show();
     }
@@ -1645,6 +1648,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
      * for a frontend's game, whose end shows no Home to do it. ExitRequest coalesces end() and onDestroy
      */
     private void endProcess() {
+        CompatTrials.finish(true);
         ExitWatch.stopped();   // once per process: the player's end, not one to tell as unexpected
         GameReturn.homeInRecents(this, true);
         // On its own handler: onDestroy clears ui's callbacks. The delay lets Android take the finish first, as end() always did
@@ -1828,6 +1832,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private boolean drawing, failed;
     private void tail() {
         if (log == null) return;
+        CompatTrials.tick(!stopped && !paused);
         if (stopped || paused) { ui.postDelayed(this::tail, 2000); return; }   // the log does not move while the game is suspended
         try (RandomAccessFile r = new RandomAccessFile(log, "r")) {
             long n = r.length(), from = Math.max(0, n - 2048);
