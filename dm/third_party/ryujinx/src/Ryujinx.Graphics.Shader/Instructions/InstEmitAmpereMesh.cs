@@ -85,13 +85,13 @@ namespace Ryujinx.Graphics.Shader.Instructions
             // Bits 74..75 select unsigned byte, halfword or word within the task payload
             // (nxnative a82d66e2c). Preserve the narrow store so adjacent lanes share a word safely.
             int width = mode & 0xc00;
-            if ((mode & ~0xc00) is 0x3000 or 0xb000 && width < 0x800)
+            if ((mode & ~0xc00) is 0x3000 or 0xb000 or 0xf000 && width < 0x800)
             {
                 mode = (mode & ~0xc00) | 0x800;
             }
 
             AStageWindow window = load
-                ? mode switch { 0x7800 => AStageWindow.Header, 0x3800 => AStageWindow.TaskMemoryRead, 0xb800 => AStageWindow.TaskMemoryReadBack, _ => AStageWindow.None }
+                ? mode switch { 0x7800 => AStageWindow.Header, 0x3800 => AStageWindow.TaskMemoryRead, 0xb800 => AStageWindow.TaskMemoryReadBack, 0xf800 => AStageWindow.VertexPlanes, _ => AStageWindow.None }
                 : mode switch { 0xb800 => AStageWindow.TaskMemoryWrite, 0xf800 => AStageWindow.VertexPlanes, 0x8000 => AStageWindow.PrimitiveIndices, 0x8800 => AStageWindow.PrimitiveHeader, _ => AStageWindow.None };
 
             if (window == AStageWindow.None)
@@ -107,7 +107,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
             bool taskWindow = window is AStageWindow.TaskMemoryWrite or AStageWindow.TaskMemoryReadBack;
             bool meshWindow = window is AStageWindow.TaskMemoryRead or AStageWindow.VertexPlanes or AStageWindow.PrimitiveIndices or AStageWindow.PrimitiveHeader;
 
-            if ((taskWindow && !mesh.IsTask) || (meshWindow && !mesh.IsMesh))
+            if ((taskWindow && !mesh.IsTask && !mesh.OutputReadback) || (meshWindow && !mesh.IsMesh))
             {
                 throw AFail(context, $"stage memory mode 0x{mode:x} in a {(mesh.IsTask ? "task" : "mesh")} program");
             }
@@ -123,6 +123,35 @@ namespace Ryujinx.Graphics.Shader.Instructions
 
                 Operand shift = context.ShiftLeft(context.BitwiseAnd(address, Const(3)), Const(3));
                 return context.BitwiseAnd(context.ShiftRightU32(bits, shift), Const(width == 0 ? 0xff : 0xffff));
+            }
+
+            if (mesh.OutputReadback && window is AStageWindow.VertexPlanes or AStageWindow.TaskMemoryWrite or AStageWindow.TaskMemoryReadBack)
+            {
+                // 0xb8 and 0xf8 name the SAME byte-addressed output area. No guessed AoS-to-SoA conversion:
+                // RE Engine's padded records and groupshared scratch already include their offsets after the SoA planes.
+                Operand word = context.ShiftRightU32(address, Const(2));
+                if (load)
+                {
+                    if (x.Rd != RegisterConsts.RegisterZeroIndex)
+                        ASet(context, x, PayloadValue(context.Load(StorageKind.SharedMemory, mesh.PlaneMemoryId, word)));
+                }
+                else
+                {
+                    Operand bits = x.Rb == RegisterConsts.RegisterZeroIndex ? Const(0) : Register(x.Rb, RegisterType.Gpr);
+                    if (width == 0x800) context.Store(StorageKind.SharedMemory, mesh.PlaneMemoryId, word, bits);
+                    else
+                    {
+                        // Adjacent lanes may write different bytes of one word. Preserve both with CAS.
+                        Operand shift = context.ShiftLeft(context.BitwiseAnd(address, Const(3)), Const(3));
+                        Operand retry = Label();
+                        context.MarkLabel(retry);
+                        Operand expected = context.Load(StorageKind.SharedMemory, mesh.PlaneMemoryId, word);
+                        Operand updated = context.BitfieldInsert(expected, bits, shift, Const(width == 0 ? 8 : 16));
+                        Operand found = context.AtomicCompareAndSwap(StorageKind.SharedMemory, mesh.PlaneMemoryId, word, expected, updated);
+                        context.BranchIfTrue(retry, context.ICompareNotEqual(found, expected));
+                    }
+                }
+                return;
             }
 
             switch (window)
@@ -202,6 +231,18 @@ namespace Ryujinx.Graphics.Shader.Instructions
                 case AStageWindow.VertexPlanes:
                     // Not masked: the word goes to MeshPlaneStore, which drops a word outside the vertex and per-primitive chunks
                     context.Store(StorageKind.SharedMemory, mesh.PlaneMemoryId, context.ShiftRightU32(address, Const(2)), value);
+                    break;
+
+                case AStageWindow.PrimitiveHeader:
+                    // ISBEWR.O.PRIM.32 is a big-endian word at (address & ~3), including packed triangle indices.
+                    // The native SPIR-V path represents each primitive byte as a separate uint word.
+                    Operand aligned = context.BitwiseAnd(address, Const(~3));
+                    for (int b = 0; b < 4; b++)
+                    {
+                        Operand index = context.BitwiseAnd(context.IAdd(aligned, Const(b)), Const(mesh.PrimitiveWords - 1));
+                        Operand part = context.BitwiseAnd(context.ShiftRightU32(value, Const((3 - b) * 8)), Const(0xff));
+                        context.Store(StorageKind.SharedMemory, mesh.PrimitiveMemoryId, index, part);
+                    }
                     break;
 
                 default:

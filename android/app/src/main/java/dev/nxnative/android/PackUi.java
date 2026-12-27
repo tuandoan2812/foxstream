@@ -167,7 +167,7 @@ final class PackUi {
         pending = null;
         if (g == null) return true;
         String p = PathUtil.documentToPath(doc);
-        if (p == null) { a.error(Tx.s(R.string.err_file_not_on_storage_path, doc)); return true; }
+        if (p == null) { importRun(a, g, null, doc); return true; }
         importRun(a, g, new File(p));
         return true;
     }
@@ -207,28 +207,47 @@ final class PackUi {
     }
 
     private static void importRun(MainActivity a, Game g, File source) {
+        importRun(a, g, source, null);
+    }
+
+    private static void importRun(MainActivity a, Game g, File source, Uri document) {
         if (!ready(a, g)) return;
         File packs = AppStorage.packs(a), target = AppStorage.pack(a, g.titleId);
         run(a, g, "Importing " + g.name + "'s pack…", () -> {
-            long need = size(source);
-            if (packs.getParentFile() != null && packs.getParentFile().getUsableSpace() < need + (256L << 20))
-                throw new IOException("the pack needs " + SaveStore.size(need) + ", and the app's storage has " + SaveStore.size(packs.getParentFile().getUsableSpace()) + " free");
-            File remembered = Job.remembered(a);
-            if (remembered != null && remembered.isFile()) {
-                Job j = Job.look(remembered);   // the file is shared: another app's job there is no reason to refuse the import unless it writes to this folder
-                if (SaveStore.same(j.pack(), target) && !"done".equals(j.state()))
-                    throw new IOException("a Prepare job of this game writes to " + target + " (" + j.statusText(false) + Tx.s(R.string.prepare_let_it_finish_or_forget));
-            }
-            Pack p = PackZip.stage(source, packs, g.titleId);
+            File cached = null;
             try {
-                String bad = PackCheck.blocking(a, p, new File(g.gameDir));
-                if (bad != null) throw new IOException(bad);
-                if (SaveUi.gameRunning(a, g)) throw new IOException(g.name + " was started meanwhile");
-                PackZip.swapIn(p.dir, target);
+                File stagedSource = source;
+                if (document != null) {
+                    long knownSize = -1;
+                    try (android.database.Cursor cursor = a.getContentResolver().query(document,
+                            new String[] {android.provider.OpenableColumns.SIZE}, null, null, null)) {
+                        if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) knownSize = cursor.getLong(0);
+                    } catch (RuntimeException ignored) { /* size is optional; checked while copying */ }
+                    cached = PackZip.copyToCache(a.getContentResolver().openInputStream(document), a.getCacheDir(), knownSize, PackZip.COPY_SPARE);
+                    stagedSource = cached;
+                }
+                long need = size(stagedSource);
+                if (packs.getParentFile() != null && packs.getParentFile().getUsableSpace() < need + (256L << 20))
+                    throw new IOException("the pack needs " + SaveStore.size(need) + ", and the app's storage has " + SaveStore.size(packs.getParentFile().getUsableSpace()) + " free");
+                File remembered = Job.remembered(a);
+                if (remembered != null && remembered.isFile()) {
+                    Job j = Job.look(remembered);   // the file is shared: another app's job there is no reason to refuse the import unless it writes to this folder
+                    if (SaveStore.same(j.pack(), target) && !"done".equals(j.state()))
+                        throw new IOException("a Prepare job of this game writes to " + target + " (" + j.statusText(false) + Tx.s(R.string.prepare_let_it_finish_or_forget));
+                }
+                Pack p = PackZip.stage(stagedSource, packs, g.titleId);
+                try {
+                    String bad = PackCheck.blocking(a, p, new File(g.gameDir));
+                    if (bad != null) throw new IOException(bad);
+                    if (SaveUi.gameRunning(a, g)) throw new IOException(g.name + " was started meanwhile");
+                    PackZip.swapIn(p.dir, target);
+                } finally {
+                    if (p.dir.exists()) SaveStore.deleteTree(p.dir);
+                }
+                return target;
             } finally {
-                if (p.dir.exists()) SaveStore.deleteTree(p.dir);
+                if (cached != null) cached.delete();
             }
-            return target;
         }, (r, err) -> {
             if (err != null) {
                 int cut = err.indexOf("\n\n");   // a build check's sentence, then the build IDs

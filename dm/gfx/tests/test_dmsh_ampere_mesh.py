@@ -124,6 +124,87 @@ class Mesh(unittest.TestCase):
                                      stage='ms', local=[32, 1, 1], mesh=[32, 16, 128, 0, 1, 2, 3])
         self.assertFalse([v for v in ops[OP_VARIABLE] if v[2] == SC_TASK_PAYLOAD])
 
+    def test_mesh_non_skew_scratch_and_output_readback(self):
+        # 512 bytes of SoA, followed by scratch. 0xb8 must keep byte address 0x210, not remap it to vertex.x.
+        code = program(stage(STAGE_LOAD, HEADER, rd=1),
+                       stage(STAGE_STORE, TASK_WRITE, rb=1, imm=0x210),
+                       stage(STAGE_LOAD, TASK_WRITE, rd=2, imm=0x210),
+                       stage(STAGE_STORE, PLANES, rb=2, imm=0x80),
+                       stage(STAGE_LOAD, PLANES, rd=3, imm=0x80),
+                       stage(STAGE_STORE, COUNTS, rb=3, imm=3))
+        (_, ops), _ = self.translate(code, stage='ms', local=[32, 1, 1], mesh=[32, 32, 0, 0, 1, 2, 3], mesh_isbe_bytes=64)
+        constants = {row[1]: row[2] for row in ops.get(43, []) if len(row) == 3}
+        sizes = {constants.get(row[2]) for row in ops.get(28, [])}
+        self.assertIn(144, sizes)  # (512 + 64) / 4, separate from primitive bytes
+        self.assertGreaterEqual(len(ops.get(224, [])), 3)  # before body, before scatter, before copy-out
+
+    def test_mesh_narrow_non_skew(self):
+        for mode in (0xb000, 0xb400, 0xf000, 0xf400):
+            with self.subTest(mode=mode):
+                self.translate(program(stage(STAGE_LOAD, HEADER, rd=1), stage(STAGE_STORE, mode, rb=1, imm=0x210),
+                                       stage(STAGE_LOAD, mode, rd=2, imm=0x210)),
+                               stage='ms', local=[32, 1, 1], mesh=[32, 32, 0, 0, 1, 2, 3], mesh_isbe_bytes=64)
+
+    def test_mesh_write_only_narrow_plane_uses_cas(self):
+        # A narrow SoA write needs backing even without a subsequent ISBERD.
+        for mode, offset in ((0xf000, 1), (0xf400, 2)):
+            with self.subTest(mode=mode):
+                (_, ops), _ = self.translate(program(stage(STAGE_LOAD, HEADER, rd=1), stage(STAGE_STORE, mode, rb=1, imm=offset)),
+                                             stage='ms', local=[32, 1, 1], mesh=[32, 32, 0, 0, 1, 2, 3])
+                self.assertTrue(ops.get(230), 'subword writes must merge using OpAtomicCompareExchange')
+
+    @unittest.skipUnless(os.name == 'nt' and shutil.which('gcc'), 'needs Windows GCC for the runtime conversion check')
+    def test_mesh_readback_through_android_compute_emulation(self):
+        import ctypes
+        code = program(stage(STAGE_LOAD, HEADER, rd=1),
+                       stage(STAGE_STORE, TASK_WRITE, rb=1, imm=0x210),
+                       stage(STAGE_LOAD, TASK_WRITE, rd=2, imm=0x210),
+                       stage(STAGE_STORE, PLANES, rb=2), stage(STAGE_STORE, COUNTS, rb=1, imm=3))
+        result, work = self.run_jobs(code, stage='ms', local=[32, 1, 1], mesh=[32, 32, 0, 0, 1, 2, 3], mesh_isbe_bytes=64)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        root = Path(__file__).resolve().parents[3]
+        shim = work / 'free.c'
+        shim.write_text('#include <stdlib.h>\nvoid probe_free(void *p) { free(p); }\n')
+        lib = work / 'memu.dll'
+        built = subprocess.run(['gcc', '-O2', '-shared', str(root / 'dm/gfx/vk_android/vka_memu_spv.c'), str(shim), '-o', str(lib)], capture_output=True, text=True)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        dll = ctypes.CDLL(str(lib))
+        fn = dll.vka_memu_cs
+        wordp = ctypes.POINTER(ctypes.c_uint32)
+        fn.argtypes = [wordp, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t), ctypes.c_char_p, ctypes.c_size_t]
+        fn.restype = wordp
+        dll.probe_free.argtypes = [ctypes.c_void_p]
+        words = (work / 'k.spv').read_bytes()
+        source = (ctypes.c_uint32 * (len(words) // 4)).from_buffer_copy(words)
+        count, error = ctypes.c_size_t(), ctypes.create_string_buffer(512)
+        converted = None
+        try:
+            converted = fn(source, len(source), ctypes.byref(count), error, len(error))
+            self.assertTrue(converted, error.value.decode())
+            data = ctypes.string_at(converted, count.value * 4)
+            self.assertEqual(parse(data)[1][OP_ENTRY_POINT][0][0], 5)  # GLCompute, as on a phone without native mesh
+            target = work / 'converted.spv'
+            target.write_bytes(data)
+            if VAL:
+                validated = subprocess.run([VAL, '--target-env', 'vulkan1.3', str(target)], capture_output=True, text=True)
+                self.assertEqual(validated.returncode, 0, validated.stderr)
+        finally:
+            if converted: dll.probe_free(converted)
+            ctypes.windll.kernel32.FreeLibrary.argtypes = [ctypes.c_void_p]
+            ctypes.windll.kernel32.FreeLibrary(dll._handle)
+
+    def test_mesh_readback_budget_refused(self):
+        self.refused(program(stage(STAGE_STORE, TASK_WRITE, rb=0)), 'readback exceeds', stage='ms',
+                     local=[32, 1, 1], mesh=[32, 32, 0, 0, 1, 2, 3], mesh_isbe_bytes=32768)
+
+    def test_packed_primitive_word(self):
+        # Kunitsu's 0x88 writes four index bytes at an aligned word, not just Rb's low byte at address 7.
+        (_, ops), _ = self.translate(program(stage(STAGE_LOAD, HEADER, rd=1), stage(STAGE_STORE, COUNTS, rb=1, imm=7)),
+                                     stage='ms', local=[32, 1, 1], mesh=[32, 32, 0, 0, 1, 2, 3])
+        constants = {row[1]: row[2] for row in ops.get(43, []) if len(row) == 3}  # OpConstant
+        shifts = {constants.get(row[3]) for row in ops.get(194, [])}  # OpShiftRightLogical: type, result, value, bits
+        self.assertTrue({8, 16, 24} <= shifts, f'packed primitive byte extraction missing: {shifts}')
+
     # A point mesh, as Ocarina of Time's foliage depth meshes (28f82c129deea140): the point size in plane 0 (code 132, before position), position, one index byte per
     # point at 4 + t (mesh_topology 1)
     POINTS = program(stage(STAGE_LOAD, HEADER, rd=1), *[stage(STAGE_STORE, PLANES, rb=1, imm=0x80 * p) for p in range(5)],
@@ -199,7 +280,6 @@ class Mesh(unittest.TestCase):
         self.refused(program(stage(STAGE_STORE, 0x9800, rb=0)), 'stage memory mode 0x9800', stage='ms', local=[32, 1, 1], mesh=[32, 16, 128, 0, 1, 2, 3])
 
     def test_refused_window_of_the_other_stage(self):
-        self.refused(program(stage(STAGE_STORE, TASK_WRITE, rb=0, imm=4)), 'in a mesh program', stage='ms', local=[32, 1, 1], mesh=[32, 16, 128, 0, 1, 2, 3])
         self.refused(program(stage(STAGE_STORE, PLANES, rb=0)), 'in a task program', stage='ts', local=[32, 1, 1], mesh=[0, 0, 64])
 
     def test_refused_outside_task_and_mesh(self):

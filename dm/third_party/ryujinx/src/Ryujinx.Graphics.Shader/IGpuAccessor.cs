@@ -86,6 +86,10 @@ namespace Ryujinx.Graphics.Shader
         /// nxnative: the vertices per output primitive of a Switch 2 mesh program (its control section's +0x5f; shader_split.py mesh_facts "mesh_topology"):
         /// 3 triangles, 1 points (StructuredIr/MeshShaderInfo.cs).
         /// </summary>
+        // Non-skew ISBE scratch follows the padded SoA output area (control +0x5c).
+        int QueryMeshShaderIsbeBytes() => 0;
+        bool QueryMeshShaderOutputReadback() => false;
+
         int QueryMeshShaderTopology()
         {
             return 3;

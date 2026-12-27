@@ -2144,7 +2144,7 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
 
             // nxnative (after azmasm/switch2mac, MIT): a Switch 2 mesh program's store into its per-vertex / per-primitive planes goes straight into the mesh outputs
             // (CodeGenContext.MeshPlaneStore, written by SpirvGenerator.GenerateMeshEntry), so the values are not held twice
-            if (isStore && operation.StorageKind == StorageKind.SharedMemory && context.Properties.Mesh is { IsMesh: true } mesh && operation.SourcesCount == 3 &&
+            if (isStore && operation.StorageKind == StorageKind.SharedMemory && context.Properties.Mesh is { IsMesh: true, OutputReadback: false } mesh && operation.SourcesCount == 3 &&
                 operation.GetSource(0) is AstOperand { Type: OperandType.Constant } memory && memory.Value == mesh.PlaneMemoryId)
             {
                 SpvInstruction word = context.Get(AggregateType.U32, operation.GetSource(1));

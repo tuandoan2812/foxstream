@@ -120,6 +120,24 @@ class REEngineTest(unittest.TestCase):
             for img in (self.make_image(other_slot=True), self.make_image(other_fixed_rate=True)):
                 self.assertIsNone(fps_target.find_re_engine(bytes(img), TEXT, DATA)[0])
 
+    def test_re_engine_other_registers_and_compare_before_store(self):
+        for base, result in ((7, 9), (13, 15)):
+            img = self.make_image()
+            loop = [ldr_s(base, 19, FIELD), ldr_s(1, 19, FIELD + 4), fdiv(result, base, 1),
+                    0x1e202000 | result << 5, 0xbd041e60, ldr_s(0, 19, FIELD + 4), fdiv(0, base, 0), 0xbd041e60]
+            struct.pack_into('<8I', img, self.LOOP, *loop)
+            with patch('nso_code.fde_ranges', return_value=[(self.LOOP, self.LOOP + 32)]):
+                ptr, field, why = fps_target.find_re_engine(bytes(img), TEXT, DATA)
+            self.assertEqual((ptr, field), (GLOBAL, FIELD + 4), why)
+
+    def test_re_engine_variant_still_requires_matching_base_load(self):
+        img = self.make_image()
+        loop = [ldr_s(7, 19, FIELD - 4), ldr_s(1, 19, FIELD + 4), fdiv(9, 7, 1),
+                0x1e202000 | 9 << 5, 0xbd041e60, ldr_s(0, 19, FIELD + 4), fdiv(0, 7, 0), 0xbd041e60]
+        struct.pack_into('<8I', img, self.LOOP, *loop)
+        with patch('nso_code.fde_ranges', return_value=[(self.LOOP, self.LOOP + 32)]):
+            self.assertIsNone(fps_target.find_re_engine(bytes(img), TEXT, DATA)[0])
+
 
 class FromSoftwareCSFlipperTest(unittest.TestCase):
     FN = 0x1000

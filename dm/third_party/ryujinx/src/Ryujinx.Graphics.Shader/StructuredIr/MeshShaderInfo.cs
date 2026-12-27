@@ -48,6 +48,9 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
         public int[] PadLocations { get; }
 
         public int PrimitiveWords { get; }
+        public bool OutputReadback { get; init; }
+        public int IsbeBytes { get; init; }
+        public int OutputMemoryWords => Math.Max(32, PlaneWords) + (IsbeBytes + 3) / 4;
 
         // Vertices per output primitive (IGpuAccessor.QueryMeshShaderTopology, the control section's +0x5f): 3 triangles, 1 points
         public int PrimitiveVertices { get; }
@@ -160,7 +163,7 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
             }
             else if (PlaneMemoryId < 0)
             {
-                PlaneMemoryId = properties.AddSharedMemory(new MemoryDefinition("mesh_vertex_planes", AggregateType.Array | AggregateType.U32, 1));
+                PlaneMemoryId = properties.AddSharedMemory(new MemoryDefinition("mesh_vertex_planes", AggregateType.Array | AggregateType.U32, OutputReadback ? OutputMemoryWords : 1));
                 PrimitiveMemoryId = properties.AddSharedMemory(new MemoryDefinition("mesh_primitives", AggregateType.Array | AggregateType.U32, PrimitiveWords));
             }
         }
@@ -187,7 +190,11 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
                 throw new NotSupportedException("a program cannot be both a task and a mesh program");
             }
 
-            return new MeshShaderInfo(task, gpuAccessor.QueryMeshShaderLayout(), task ? 3 : gpuAccessor.QueryMeshShaderTopology()) { GlDepthSpecId = gpuAccessor.QueryMeshShaderGlDepthSpecId() };
+            return new MeshShaderInfo(task, gpuAccessor.QueryMeshShaderLayout(), task ? 3 : gpuAccessor.QueryMeshShaderTopology()) {
+                GlDepthSpecId = gpuAccessor.QueryMeshShaderGlDepthSpecId(),
+                IsbeBytes = gpuAccessor.QueryMeshShaderIsbeBytes(),
+                OutputReadback = !task && gpuAccessor.QueryMeshShaderOutputReadback()
+            };
         }
     }
 }

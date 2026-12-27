@@ -185,6 +185,13 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             int vertexSlots = mesh.Planes.Length, primSlots = mesh.PrimitivePlanes.Length;
             int copyBytes = 4 * (mesh.MaxVertices * vertexSlots + mesh.MaxPrimitives * primSlots);
             int payloadBytes = mesh.PayloadMemoryId >= 0 ? 4 * mesh.PayloadWords : 0;
+            if (mesh.OutputReadback)
+            {
+                // The body writes real shared memory. Scatter only after its final barrier so narrow stores and readback agree.
+                _ = context.MeshPlaneStore;
+                if (SharedBytes(context) + payloadBytes > MeshSharedBudget)
+                    throw new NotSupportedException("mesh output readback exceeds the portable shared-memory budget");
+            }
             bool copied = mesh.IsMesh && context.HasMeshPlaneStore && SharedBytes(context) + copyBytes + payloadBytes <= MeshSharedBudget;
             SpvInstruction vertexCopy = null, primCopy = null;
             if (copied && vertexSlots != 0)
@@ -257,6 +264,11 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             {
                 context.SetMeshOutputsEXT(U((uint)mesh.MaxVertices), U((uint)mesh.MaxPrimitives));
 
+                if (mesh.OutputReadback)
+                {
+                    SpvInstruction outputs = context.SharedMemories[mesh.PlaneMemoryId];
+                    ForEach(lid, mesh.OutputMemoryWords, w => context.Store(context.AccessChain(pWg, outputs, w), U(0)));
+                }
                 SpvInstruction prims = context.SharedMemories[mesh.PrimitiveMemoryId];
                 Guarded(first, () => context.Store(context.AccessChain(pWg, prims, U(3)), U(0)));
 
@@ -339,6 +351,13 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
             Barrier();
             context.FunctionCall(tVoid, body);
             Barrier();
+            if (mesh.OutputReadback)
+            {
+                SpvInstruction outputs = context.SharedMemories[mesh.PlaneMemoryId];
+                ForEach(lid, mesh.PlaneWords, w => context.FunctionCall(tVoid, context.MeshPlaneStore, w,
+                    context.Load(tU32, context.AccessChain(pWg, outputs, w))));
+                Barrier(); // a lane copying a whole output may differ from the lane scattering its components
+            }
 
             if (mesh.IsTask)
             {

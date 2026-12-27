@@ -814,20 +814,21 @@ static void au_stop_at(void *g, void *lr) {   // lr NULL: the stop inside Close,
     pthread_mutex_unlock(&g_aos_lock);
 }
 HLE_FORCE_BIG("_ZN2nn5audio12StopAudioOutEPNS0_8AudioOutE", "stop playback", void, h_au_Stop, void *g) { au_stop_at(g, dm_bigstack_caller(__builtin_return_address(0))); }
+// Caller holds g_aos_lock. Both Flush and Purge must exclude the device / null consumer before returning descriptors.
+static bool au_flush_locked(aout *a) {
+    bool flushed = false;
+    int backend = a->backend;
+    backend_stop(a);
+    flushed = au_release_pending(a);
+    if (backend == BK_AU) { a->stalled = 0; au_go(a, now_ns()); }
+    else if (backend == BK_NULL) null_start(a);
+    return flushed;
+}
 // Suspend the consumer while taking queued buffers back, keeping the guest's playback state.
 HLE_FORCE_BIG("_ZN2nn5audio20FlushAudioOutBuffersEPNS0_8AudioOutE", "flush queued audio while playing", bool, h_au_Flush, void *g) {
     aout *a = ao(g);
     pthread_mutex_lock(&g_aos_lock);
-    bool flushed = false;
-    if (atomic_load_explicit(&a->state, memory_order_acquire) == STATE_STARTED &&
-        atomic_load_explicit(&a->q_played, memory_order_acquire) != atomic_load_explicit(&a->q_tail, memory_order_acquire)) {
-        backend_stop(a);
-        flushed = au_release_pending(a);
-        if (a->au && !g_suspended) {
-            a->stalled = 0;
-            au_go(a, now_ns());
-        } else null_start(a);
-    }
+    bool flushed = atomic_load_explicit(&a->state, memory_order_acquire) == STATE_STARTED && au_flush_locked(a);
     pthread_mutex_unlock(&g_aos_lock);
     return flushed;
 }
@@ -1051,10 +1052,10 @@ HLE_FORCE_BIG("_ZN2nn5audio16StopOutputStreamEPNS0_16OutputStreamTypeE", "stop t
     ostream *o = os_of(g); au_stop_at(o->key, dm_bigstack_caller(__builtin_return_address(0))); o->state = OS_STOPPED;
     pthread_mutex_lock(&o->m); o->stops++; os_log_stats(o, NULL); pthread_mutex_unlock(&o->m);
 }
-HLE_FORCE("_ZN2nn5audio17PurgeOutputStreamEPNS0_16OutputStreamTypeE", "drop the frames not yet played", void, h_os_Purge, void *g) {
+HLE_FORCE_BIG("_ZN2nn5audio17PurgeOutputStreamEPNS0_16OutputStreamTypeE", "drop the frames not yet played", void, h_os_Purge, void *g) {
     ostream *o = os_of(g);
     pthread_mutex_lock(&o->m); os_reclaim(o); int before = o->queued; pthread_mutex_unlock(&o->m);
-    pthread_mutex_lock(&g_aos_lock); au_release_pending(ao(o->key)); pthread_mutex_unlock(&g_aos_lock);
+    pthread_mutex_lock(&g_aos_lock); au_flush_locked(ao(o->key)); pthread_mutex_unlock(&g_aos_lock);
     pthread_mutex_lock(&o->m); os_reclaim(o); o->purges++; if (before > o->queued) o->purged += (uint64_t)(before - o->queued); os_log_stats(o, NULL); pthread_mutex_unlock(&o->m);
 }
 HLE_FORCE_BIG("_ZN2nn5audio17CloseOutputStreamEPNS0_16OutputStreamTypeE", "close the stream's output", void, h_os_Close, void *g) {

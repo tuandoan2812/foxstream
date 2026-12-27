@@ -83,6 +83,20 @@ static partial class SwshXlate
         public int[] QueryAmpereComputeC0Layout() => _job["nvn2_cs"] is JsonArray l ? l.Select(v => (int)v).ToArray() : null;
         // A task / mesh program's layout (job "mesh", see the file header) and its GL depth constant
         public int[] QueryMeshShaderLayout() => _job["mesh"] is JsonArray m ? m.Select(v => (int)v).ToArray() : null;
+        public int QueryMeshShaderIsbeBytes() => _job["mesh_isbe_bytes"] is JsonNode s ? (int)s : 0;
+        public bool QueryMeshShaderOutputReadback()
+        {
+            // Ampere instructions are 16-byte aligned, including after the 0x80-byte SPH.
+            // Inspect the whole program before emitting any stores: a later read needs all earlier stores backed too.
+            for (int i = 0; i + 16 <= _code.Length; i += 16)
+            {
+                int op = BitConverter.ToUInt16(_code, i) & 0xfff;
+                int area = _code[i + 9] & ~0x0c;
+                if ((op == 0x923 && (area == 0xb0 || area == 0xf0)) ||
+                    (op == 0x927 && (area == 0xb0 || (area == 0xf0 && (_code[i + 9] & 0x0c) != 8)))) return true;
+            }
+            return false;
+        }
         public int QueryMeshShaderTopology() => _job["mesh_topology"] is JsonNode mt ? (int)mt : 3;
         public int QueryMeshShaderGlDepthSpecId() => _job["gl_depth_spec"] is JsonNode n ? (int)n : -1;
         public int QueryAmpereStageBank() => _job["stage_bank"] is JsonNode b ? (int)b : -1;   // an NVN2 graphics stage's own bank, its push block 1 + stage index (dmsh_build.py job_for)

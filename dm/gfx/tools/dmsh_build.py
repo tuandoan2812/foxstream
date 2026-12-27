@@ -547,8 +547,12 @@ def job_for(key, name, rec, w):
     with open(cp, 'wb') as output: output.write(code)
     j = {'key': key, 'stage': stage, 'code': cp, 'tex': {}, 'img': {}, 'attr': {}, 'fout': {}, 'c1': c1.hex(), **extra,
          'debug': os.environ.get('XLATE_DEBUG', '1') != '0', 'reduced': os.environ.get('XLATE_REDUCED', '1') == '1'}   # translation options (see dmsh_xlate/Program.cs); relaxed precision is on by default (GPU float last-bit error does not enter game state, whole frame −26% on the second Mac)   # c1: used by the translator to read indirect jump tables
+    if stage == 'ms' and dmsh_ampere.is_nvn2(rec[ci:]):
+        j['mesh_isbe_bytes'] = struct.unpack_from('<H', rec, ci + 0x5c)[0]
     if key not in FACTS: j['no_facts'] = True; return j, c1   # not in the answer table: queries use defaults (listed separately in the summary)
     j.update(FACTS[key])
+    if stage == 'ms' and dmsh_ampere.is_nvn2(rec[ci:]):
+        j['mesh_isbe_bytes'] = struct.unpack_from('<H', rec, ci + 0x5c)[0]
     return j, c1
 
 TF_SLOT = 8   # Metal vertex buffer index of transform feedback buffer 0 (1-3 follow): slot 0 is the argument buffer, 16-29 the vertex streams, 30 the zero buffer (nvn_mtl.m tf_draw)

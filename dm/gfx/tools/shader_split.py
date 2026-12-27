@@ -1902,8 +1902,18 @@ def saber_sdc_blocks(d, label, combined):
             red(f'{where}: zlib stream does not match its declared or bounded size')
         yield offset, body
 
+def saber_sdc_kind(name):
+    """Return 'combined' or 'indexed' for Saber's Switch / Switch 2 shader caches, or None."""
+    base = name.replace('\\', '/').rsplit('/', 1)[-1].lower()
+    if base in ('shadercachenx.sdc', 'shadercacheounce.sdc'):
+        return 'combined'
+    if base.startswith(('common_nx64_', 'nx64_', 'common_ounce64_', 'ounce64_')) and base.endswith('.sdc'):
+        return 'indexed'
+    return None
+
+
 def saber_sdc_shaders(d, label, combined):
-    """Byte-packed stages. Four u64s before the NVN control give control offset (0x20), control length, code length and code offset."""
+    """Byte-packed stages. Four u64s before the NVN/NVN2 control give control offset (0x20), control length, code length and code offset."""
     out = []
     for block, body in saber_sdc_blocks(d, label, combined):
         end = 0
@@ -1912,11 +1922,13 @@ def saber_sdc_shaders(d, label, combined):
             if c < end + 0x20 or field(body, '<Q', c - 0x20, label)[0] != 0x20: continue
             where = f'{label}#SDC@{block:#x}:{c - 0x20:#x}'
             nctl, ncode, pcode = field(body, '<3Q', c - 0x18, where)
-            if nctl < 0x754 or pcode != 0x20 + nctl or not ncode:
+            is_nvn2 = c + NVN2_KEY_CTL <= len(body) and nvn2_ctl(body[c:c + NVN2_KEY_CTL])
+            min_ctl = NVN2_KEY_CTL if is_nvn2 else 0x754
+            if nctl < min_ctl or pcode != 0x20 + nctl or not ncode:
                 red(f'{where}: invalid shader record lengths')
             ctl = span(body, c, nctl, where)
             code = span(body, c + nctl, ncode, where)
-            st = glslc_stage(ctl, code)
+            st = nvn2_stage(ctl, code) if is_nvn2 else glslc_stage(ctl, code)
             why = check(where, st, ctl, code) if st else 'unknown stage'
             if why: red(f'{where}: {why}')
             out.append((where, st, ctl, code))
@@ -2012,6 +2024,11 @@ def zip_jobs(files, parts=64, names=None):
                 if names and names.get(r): es = _zip_targeted_entries(r, es, names[r])
                 zs.append((p, r, es))
         except (zipfile.BadZipFile, OSError, ValueError) as e: print(f'[RED] /{r}: the zip cannot be read ({e}); scanned as one file', flush=True)
+    claimed = {p for p, _, _ in zs}
+    # Preserve explicit targeted-member scans; full Saber scans need only shader caches.
+    if not names and any(saber_sdc_kind(nm) for _, _, es in zs for nm, _ in es):
+        zs = [(p, r, [(nm, n) for nm, n in es if nm.lower().endswith('.sdc')]) for p, r, es in zs]
+        zs = [(p, r, es) for p, r, es in zs if es]
     jobs, step = [], sum(n for _, _, es in zs for _, n in es) / parts
     for p, r, es in zs:
         cur, size = [], 0
@@ -2019,7 +2036,7 @@ def zip_jobs(files, parts=64, names=None):
             cur.append(nm); size += n
             if size >= step: jobs.append((p, r, (ZIP, tuple(cur)))); cur, size = [], 0
         if cur: jobs.append((p, r, (ZIP, tuple(cur))))
-    return jobs, {p for p, _, _ in zs}
+    return jobs, claimed
 
 def zip_shaders(path, rel, names, out):
     """A range of zip members (zip_jobs), each inflated and scanned like a loose file: scan_blob, then whole GLSLC outputs (Portal's .nvsb files: a 0x60-byte 'NVSB' header, then one
@@ -2039,8 +2056,9 @@ def zip_shaders(path, rel, names, out):
             d = zip_member(z, nm, viper)
             label = f'/{rel}/{nm}'
             name = nm.replace('\\', '/').rsplit('/', 1)[-1].lower()
-            if name == 'shadercachenx.sdc' or name.startswith(('common_nx64_', 'nx64_')) and name.endswith('.sdc'):
-                out.extend(saber_sdc_shaders(d, label, combined=name == 'shadercachenx.sdc'))
+            sdc = saber_sdc_kind(nm)
+            if sdc is not None:
+                out.extend(saber_sdc_shaders(d, label, combined=sdc == 'combined'))
                 d = None
                 continue
             n = len(out)
